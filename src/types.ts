@@ -121,6 +121,15 @@ export interface ChatLine {
   message: string;
 }
 
+export interface PlayerSwingState {
+  swinging?: boolean;
+  swingTime?: number;
+  duration?: number;
+  attackAnim?: number;
+  /** SwingAnimationType of the held main-hand item (e.g. "whack", "none", "stab"). */
+  animationType?: string;
+}
+
 export interface PlayerState {
   id?: number;
   uuid?: string;
@@ -141,6 +150,8 @@ export interface PlayerState {
   /** survival, creative, adventure or spectator. */
   gameMode?: string;
   dimension?: string;
+  /** Live hand-swing animation state (client-side LivingEntity fields + held SwingAnimationType). */
+  swing?: PlayerSwingState;
 }
 
 export interface MoveControls {
@@ -323,6 +334,23 @@ export interface ItemInfo {
   maxDamage?: number;
 }
 
+export interface ItemComponents {
+  swingAnimation?: { type: string; duration?: number };
+  customModelData?: {
+    value?: number;
+    floats?: number[];
+    flags?: boolean[];
+    strings?: string[];
+    colors?: number[];
+    colorsHex?: string[];
+  };
+  itemModel?: string;
+  blocksAttacks?: boolean;
+  customData?: string;
+  /** Patched component registry ids on this stack ("!" prefix denotes a removed default component). */
+  patchKeys?: string[];
+}
+
 /** One stack with the tooltip lines the client renders on hover. */
 export interface ItemDetails extends Partial<ItemInfo> {
   /** The requested slot: an inventory slot, or a window slot when read from an open container. */
@@ -333,6 +361,8 @@ export interface ItemDetails extends Partial<ItemInfo> {
   empty?: boolean;
   /** Hover lines: name, enchantments, lore, attributes, potion effects, ... */
   tooltip?: string[];
+  /** Key 1.20.5+ DataComponents on this stack (swing_animation, custom_model_data, item_model, ...). */
+  components?: ItemComponents;
 }
 
 export interface InventoryInfo {

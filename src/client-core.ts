@@ -222,7 +222,8 @@ export abstract class ClientCore extends EventEmitter<ClientEvents> {
     if (this.server) await this.waitForServer(this.server);
 
     // offline accounts may only render on a virtual display (HeadlessMC); on-demand clients stay invisible when Xvfb exists
-    const forceVirtual = this.account.type === 'offline' || (this.render === 'on-demand' && which('Xvfb') !== null);
+    const hasVirtualDisplay = process.env.DISPLAY && process.env.CALCITE_DISPLAY_KIND === 'xvfb';
+    const forceVirtual = !hasVirtualDisplay && (this.account.type === 'offline' || (this.render === 'on-demand' && which('Xvfb') !== null));
     const run = await GameRun.open({
       dir: this.paths.probe,
       name: this.options.name,

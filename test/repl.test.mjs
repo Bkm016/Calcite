@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { execute, formatSurroundings } from '../dist/repl.js';
+import { tempDir } from './helpers.mjs';
 
 /** Records every client call; methods return whatever {@code results} has for them. */
 function fakeClient(results = {}) {
@@ -78,9 +81,20 @@ test('bad input reports usage', async () => {
   const { client, calls } = fakeClient();
   await assert.rejects(execute(client, ':goto 10'), { code: 'bad_request', message: 'usage: :goto <x> <z> [y]' });
   await assert.rejects(execute(client, ':dig 1 two 3'), { code: 'bad_request' });
+  await assert.rejects(execute(client, ':wait -1'), { code: 'bad_request' });
   await assert.rejects(execute(client, ':nope'), { code: 'unknown_command' });
   await assert.rejects(execute(client, ':toString'), { code: 'unknown_command' });
   assert.deepEqual(calls, []);
+});
+
+test(':wait pauses and :shot creates parent directories', async (t) => {
+  const dir = await tempDir(t, 'calcite-repl-');
+  const out = join(dir, 'nested/sub/snap.png');
+  const { client } = fakeClient({ screenshot: { png: Buffer.from([0x89, 0x50, 0x4e, 0x47]) } });
+  assert.equal(await execute(client, ':wait 0.01'), undefined);
+  const reply = await execute(client, `:shot ${out}`);
+  assert.match(reply, /saved .*snap\.png \(4 bytes\)/);
+  assert.equal((await stat(out)).size, 4);
 });
 
 test('formatSurroundings', () => {

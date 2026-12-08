@@ -88,6 +88,10 @@ final class Inventory implements Ops.Module {
         }
         out.putAll(details);
         out.put("tooltip", menus.tooltip(mc, player, stack));
+        Map<String, Object> components = menus.components(stack);
+        if (components != null && !components.isEmpty()) {
+            out.put("components", components);
+        }
         return out;
     }
 

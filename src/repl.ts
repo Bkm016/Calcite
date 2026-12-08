@@ -1,4 +1,5 @@
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { CalciteError, type ClickMode, type Client, type Surroundings } from './client.js';
 
@@ -68,8 +69,19 @@ const COMMANDS: Record<string, ReplCommand> = {
     help: 'save a screenshot',
     run: async (c, [file = `calcite-${Date.now()}.png`]) => {
       const shot = await c.screenshot();
+      await mkdir(dirname(file), { recursive: true });
       await writeFile(file, shot.png);
       return `saved ${file} (${shot.png.length} bytes)`;
+    },
+  },
+  wait: {
+    args: '<seconds>',
+    help: 'pause between commands (useful in batched exec)',
+    run: async (_c, args) => {
+      const sec = num(args, 0, 'wait');
+      if (sec < 0) throw usage('wait');
+      await new Promise((r) => setTimeout(r, Math.round(sec * 1000)));
+      return undefined;
     },
   },
   render: { args: 'on|off', help: 'continuous rendering', run: (c, [mode]) => c.setRender(mode === 'on') },

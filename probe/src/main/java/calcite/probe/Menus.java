@@ -2,10 +2,13 @@ package calcite.probe;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 
 /** Item stacks, the player's inventory and container menus (game thread only). */
 final class Menus {
@@ -128,6 +131,150 @@ final class Menus {
 
     int count(Object stack) {
         return Ref.intValue(game.optCall(stack, "getCount"), 0);
+    }
+
+    /**
+     * Key 1.20.5+ DataComponents on a stack (swing_animation, custom_model_data, item_model, blocks_attacks,
+     * custom_data and patched component keys). Returns null on empty stacks or pre-1.20.5 versions.
+     */
+    Map<String, Object> components(Object stack) {
+        if (stack == null || Boolean.TRUE.equals(game.optCall(stack, "isEmpty"))) {
+            return null;
+        }
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        Object swingAnim = game.optCall(stack, "getSwingAnimation");
+        if (swingAnim == null) {
+            swingAnim = component(stack, "SWING_ANIMATION");
+        }
+        if (swingAnim != null) {
+            Map<String, Object> sa = new LinkedHashMap<String, Object>();
+            Object type = game.optCall(swingAnim, "type");
+            if (type != null) {
+                Object name = game.optCall(type, "getSerializedName");
+                sa.put("type", name != null ? name.toString() : ref.enumName(type).toLowerCase(Locale.ROOT));
+            }
+            Object dur = game.optCall(swingAnim, "duration");
+            if (dur instanceof Number) {
+                sa.put("duration", ((Number) dur).intValue());
+            }
+            if (!sa.isEmpty()) {
+                out.put("swingAnimation", sa);
+            }
+        }
+        Object cmd = component(stack, "CUSTOM_MODEL_DATA");
+        if (cmd != null) {
+            Map<String, Object> cmdMap = describeCustomModelData(cmd);
+            if (!cmdMap.isEmpty()) {
+                out.put("customModelData", cmdMap);
+            }
+        }
+        Object itemModel = component(stack, "ITEM_MODEL");
+        if (itemModel != null) {
+            out.put("itemModel", itemModel.toString());
+        }
+        if (component(stack, "BLOCKS_ATTACKS") != null) {
+            out.put("blocksAttacks", true);
+        }
+        Object customData = component(stack, "CUSTOM_DATA");
+        if (customData != null && !Boolean.TRUE.equals(game.optCall(customData, "isEmpty"))) {
+            Object tag = game.optCall(customData, "copyTag");
+            String text = tag != null ? tag.toString() : customData.toString();
+            if (text != null && !text.isEmpty()) {
+                out.put("customData", text.length() > 512 ? text.substring(0, 512) + "..." : text);
+            }
+        }
+        List<String> patchKeys = patchKeys(stack);
+        if (!patchKeys.isEmpty()) {
+            out.put("patchKeys", patchKeys);
+        }
+        return out.isEmpty() ? null : out;
+    }
+
+    private Object component(Object stack, String dataComponentField) {
+        Class<?> holder = ref.cls("net.minecraft.core.component.DataComponents");
+        if (holder == null) {
+            return null;
+        }
+        try {
+            Object type = ref.getStatic(holder, dataComponentField);
+            if (type == null) {
+                return null;
+            }
+            Method get = ref.method(stack.getClass(), "get", 1, "net.minecraft.core.component.DataComponentType");
+            if (get == null) {
+                get = ref.method(stack.getClass(), "get", 1);
+            }
+            return get == null ? null : get.invoke(stack, type);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private Map<String, Object> describeCustomModelData(Object cmd) {
+        Map<String, Object> m = new LinkedHashMap<String, Object>();
+        Object floats = game.optCall(cmd, "floats");
+        if (floats instanceof List && !((List<?>) floats).isEmpty()) {
+            m.put("floats", floats);
+        }
+        Object flags = game.optCall(cmd, "flags");
+        if (flags instanceof List && !((List<?>) flags).isEmpty()) {
+            m.put("flags", flags);
+        }
+        Object strings = game.optCall(cmd, "strings");
+        if (strings instanceof List && !((List<?>) strings).isEmpty()) {
+            m.put("strings", strings);
+        }
+        Object colors = game.optCall(cmd, "colors");
+        if (colors instanceof List && !((List<?>) colors).isEmpty()) {
+            List<?> raw = (List<?>) colors;
+            List<Integer> ints = new ArrayList<Integer>(raw.size());
+            List<String> hex = new ArrayList<String>(raw.size());
+            for (Object c : raw) {
+                if (c instanceof Number) {
+                    int rgb = ((Number) c).intValue();
+                    ints.add(rgb);
+                    hex.add(String.format(Locale.ROOT, "#%06x", rgb & 0xFFFFFF));
+                }
+            }
+            if (!ints.isEmpty()) {
+                m.put("colors", ints);
+                m.put("colorsHex", hex);
+            }
+        }
+        if (m.isEmpty()) {
+            // 1.20.5–1.21.3 single integer CustomModelData(int value)
+            Object val = game.optCall(cmd, "value");
+            if (val instanceof Number) {
+                m.put("value", ((Number) val).intValue());
+            }
+        }
+        return m;
+    }
+
+    private List<String> patchKeys(Object stack) {
+        List<String> keys = new ArrayList<String>();
+        Object patch = game.optCall(stack, "getComponentsPatch");
+        if (patch == null) {
+            return keys;
+        }
+        Object entries = game.optCall(patch, "entrySet");
+        if (!(entries instanceof Set)) {
+            return keys;
+        }
+        for (Object raw : (Set<?>) entries) {
+            if (!(raw instanceof Map.Entry)) {
+                continue;
+            }
+            Map.Entry<?, ?> entry = (Map.Entry<?, ?>) raw;
+            String id = world.registryKey("DATA_COMPONENT_TYPE", entry.getKey());
+            if (id == null) {
+                continue;
+            }
+            boolean removed = entry.getValue() instanceof Optional && !((Optional<?>) entry.getValue()).isPresent();
+            keys.add(removed ? "!" + id : id);
+        }
+        Collections.sort(keys);
+        return keys;
     }
 
     // ---------------------------------------------------------------- player inventory

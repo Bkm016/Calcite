@@ -103,7 +103,42 @@ final class Status implements Ops.Module {
             p.put("gameMode", mode.toString());
         }
         p.put("dimension", game.dimension(level));
+        Map<String, Object> swing = swing(player);
+        if (swing != null) {
+            p.put("swing", swing);
+        }
         return p;
+    }
+
+    /** Current hand-swing animation state on the client player, for diagnosing swing / third-person sync. */
+    private Map<String, Object> swing(Object player) {
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        Object swinging = game.optGet(player, "swinging");
+        if (swinging instanceof Boolean) {
+            out.put("swinging", swinging);
+        }
+        Object swingTime = game.optGet(player, "swingTime");
+        if (swingTime instanceof Number) {
+            out.put("swingTime", ((Number) swingTime).intValue());
+        }
+        Object duration = game.optCall(player, "getCurrentSwingDuration");
+        if (duration instanceof Number) {
+            out.put("duration", ((Number) duration).intValue());
+        }
+        Object attackAnim = game.optGet(player, "attackAnim");
+        if (attackAnim instanceof Number) {
+            out.put("attackAnim", ((Number) attackAnim).doubleValue());
+        }
+        Object mainHand = game.optCall(player, "getMainHandItem");
+        if (mainHand != null) {
+            Object anim = game.optCall(mainHand, "getSwingAnimation");
+            Object type = anim == null ? null : game.optCall(anim, "type");
+            if (type != null) {
+                Object name = game.optCall(type, "getSerializedName");
+                out.put("animationType", name != null ? name.toString() : ref.enumName(type).toLowerCase(java.util.Locale.ROOT));
+            }
+        }
+        return out.isEmpty() ? null : out;
     }
 
     private String disconnectReason(Object screen) {

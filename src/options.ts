@@ -14,7 +14,7 @@ export function defaultOptions(
     joinedFirstServer: 'true',
     tutorialStep: 'none',
     pauseOnLostFocus: 'false',
-    inactivityFpsLimit: '"none"',
+    inactivityFpsLimit: '"minimized"',
     narrator: '0',
     fullscreen: 'false',
     renderDistance: String(opts.renderDistance ?? 8),
