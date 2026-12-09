@@ -1,7 +1,7 @@
 import { readFile, rm } from 'node:fs/promises';
 import { ClientCore, sleep } from './client-core.js';
 import { ProbeError } from './probe-server.js';
-import { VideoRecorder } from './recorder.js';
+import { VideoRecorder, type ProbeRecordStartResult, type ProbeRecordStopResult } from './recorder.js';
 import { executeStoryboard } from './storyboard.js';
 import { WindowInput } from './window-input.js';
 import {
@@ -323,6 +323,8 @@ export class Client extends ClientCore {
         }
       },
       setRender: (enabled) => this.setRender(enabled),
+      startProbeRecording: (args) => this.requireProbe().request<ProbeRecordStartResult>('record.start', { ...args }, 20_000),
+      stopProbeRecording: () => this.requireProbe().request<ProbeRecordStopResult>('record.stop', {}, 30_000),
     });
     return this.recorderInstance;
   }
@@ -356,7 +358,7 @@ export class Client extends ClientCore {
   }
 
   /**
-   * Starts recording the client window to an MP4 file (Linux X11/Xvfb with ffmpeg).
+   * Starts recording the client to an MP4 file (cross-platform OpenGL framebuffer PBO readback or Linux X11 x11grab).
    * Temporarily turns rendering on when the client is in "on-demand" mode and restores it on {@link stopRecording}.
    */
   async startRecording(opts: RecordOptions = {}): Promise<RecordingStatus> {
@@ -371,10 +373,19 @@ export class Client extends ClientCore {
     return this.recorder.stop();
   }
 
-  /** Records a fixed-length MP4 clip of {@code durationMs} milliseconds. */
+  /**
+   * Records a fixed-length MP4 clip of {@code durationMs} milliseconds.
+   * Under {@code clock: 'fixed'}, captures exactly {@code round(durationMs / 1000 * fps)} frames with deterministic 1/fps steps.
+   */
   async recordClip(durationMs: number, opts: RecordOptions = {}): Promise<RecordingResult> {
     if (!Number.isFinite(durationMs) || durationMs <= 0) {
       throw new CalciteError('bad_request', `durationMs must be a positive number (got ${durationMs})`);
+    }
+    if (this.phaseValue === 'idle' || this.phaseValue === 'stopped') {
+      throw new CalciteError('not_running', `Client "${this.options.name}" is not running (phase ${this.phaseValue})`);
+    }
+    if (opts.clock === 'fixed') {
+      return this.recorder.recordFixedClip(durationMs, opts);
     }
     await this.startRecording(opts);
     try {
@@ -438,6 +449,9 @@ export class Client extends ClientCore {
         keyPress: (key, keyOpts) => this.keyPress(key, keyOpts),
         panLook: (panOpts) => this.panLook(panOpts),
         screenshot: () => this.screenshot(),
+        waitFrames: async (count, timeoutMs = 60_000) => {
+          await this.requireProbe().request('record.wait_frames', { count, timeoutMs }, timeoutMs + 10_000);
+        },
       },
       source,
       opts,

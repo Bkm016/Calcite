@@ -1,7 +1,16 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { createInterface } from 'node:readline';
-import { CalciteError, type ClickMode, type Client, type Surroundings } from './client.js';
+import {
+  CalciteError,
+  type ClickMode,
+  type Client,
+  type RecordOptions,
+  type RecordingBackend,
+  type RecordingClock,
+  type RecordingCodec,
+  type Surroundings,
+} from './client.js';
 
 /** A ":name" command of the interactive console; whatever {@code run} returns is printed. */
 interface ReplCommand {
@@ -26,6 +35,91 @@ function point(args: string[], name: string, from = 0): { x: number; y: number; 
 }
 
 const optionalNumber = (value: string | undefined) => (value === undefined ? undefined : Number(value));
+
+const RECORD_BACKENDS = new Set<string>(['auto', 'framebuffer', 'x11grab']);
+const RECORD_CLOCKS = new Set<string>(['realtime', 'fixed']);
+const RECORD_CODECS = new Set<string>(['auto', 'h264', 'hevc', 'h264_videotoolbox', 'hevc_videotoolbox', 'libx264', 'libx265']);
+
+/** Splits positional arguments from key=value / --key=value / --key value options for `:record`. */
+function parseRecordFlags(tokens: string[]): { positional: string[]; flags: Partial<RecordOptions> } {
+  const positional: string[] = [];
+  const flags: Partial<RecordOptions> = {};
+  const apply = (rawKey: string, rawVal: string) => {
+    const key = rawKey.replace(/^--/, '').toLowerCase();
+    switch (key) {
+      case 'backend':
+        if (!RECORD_BACKENDS.has(rawVal)) {
+          throw new CalciteError('bad_request', `Invalid backend "${rawVal}" (expected auto, framebuffer or x11grab)`);
+        }
+        flags.backend = rawVal as RecordingBackend;
+        break;
+      case 'clock':
+        if (!RECORD_CLOCKS.has(rawVal)) {
+          throw new CalciteError('bad_request', `Invalid clock "${rawVal}" (expected realtime or fixed)`);
+        }
+        flags.clock = rawVal as RecordingClock;
+        break;
+      case 'codec':
+        if (!RECORD_CODECS.has(rawVal)) {
+          throw new CalciteError('bad_request', `Invalid codec "${rawVal}"`);
+        }
+        flags.codec = rawVal as RecordingCodec;
+        break;
+      case 'width': {
+        const w = Number(rawVal);
+        if (!Number.isInteger(w) || w < 2) throw new CalciteError('bad_request', `Invalid width "${rawVal}"`);
+        flags.width = w;
+        break;
+      }
+      case 'height': {
+        const h = Number(rawVal);
+        if (!Number.isInteger(h) || h < 2) throw new CalciteError('bad_request', `Invalid height "${rawVal}"`);
+        flags.height = h;
+        break;
+      }
+      case 'scale': {
+        if (rawVal === 'native' || rawVal === 'logical') {
+          flags.scale = rawVal;
+        } else {
+          const s = Number(rawVal);
+          if (!Number.isFinite(s) || s <= 0) throw new CalciteError('bad_request', `Invalid scale "${rawVal}"`);
+          flags.scale = s;
+        }
+        break;
+      }
+      case 'fps': {
+        const f = Number(rawVal);
+        if (!Number.isInteger(f) || f < 1 || f > 120) throw new CalciteError('bad_request', `Invalid fps "${rawVal}"`);
+        flags.fps = f;
+        break;
+      }
+      case 'crf': {
+        const c = Number(rawVal);
+        if (!Number.isInteger(c) || c < 0 || c > 51) throw new CalciteError('bad_request', `Invalid crf "${rawVal}"`);
+        flags.crf = c;
+        break;
+      }
+      default:
+        throw new CalciteError('bad_request', `Unknown :record option "${rawKey}"`);
+    }
+  };
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (tok.startsWith('--') && !tok.includes('=')) {
+      if (i + 1 >= tokens.length) throw new CalciteError('bad_request', `Missing value for ${tok}`);
+      apply(tok, tokens[i + 1]);
+      i++;
+      continue;
+    }
+    const eq = tok.indexOf('=');
+    if (eq > 0 && /^(?:--)?[a-zA-Z]+$/.test(tok.slice(0, eq))) {
+      apply(tok.slice(0, eq), tok.slice(eq + 1));
+      continue;
+    }
+    positional.push(tok);
+  }
+  return { positional, flags };
+}
 
 export function formatSurroundings(s: Surroundings): string {
   return [
@@ -86,16 +180,22 @@ const COMMANDS: Record<string, ReplCommand> = {
   },
   render: { args: 'on|off', help: 'continuous rendering', run: (c, [mode]) => c.setRender(mode === 'on') },
   record: {
-    args: 'start [file] [fps] [crf] | stop | status | clip <seconds> [file] [fps] | run <script.json> [file] [fps]',
-    help: 'record video of the client window or run a JSON storyboard (MP4)',
-    run: (c, [action, a1, a2, a3]) => {
+    args: 'start [file] [fps] [crf] [backend=...] [clock=...] | stop | status | clip <sec> [file] [fps] [...] | run <script.json> [file] [fps] [...]',
+    help: 'record video (framebuffer PBO or x11grab; realtime or fixed clock) or run a JSON storyboard',
+    run: (c, [action, ...restArgs]) => {
+      const { positional, flags } = parseRecordFlags(restArgs);
+      const [a1, a2, a3] = positional;
       switch (action) {
-        case 'start':
+        case 'start': {
+          const fps = flags.fps ?? optionalNumber(a2);
+          const crf = flags.crf ?? optionalNumber(a3);
           return c.startRecording({
-            output: a1,
-            fps: optionalNumber(a2),
-            crf: optionalNumber(a3),
+            ...flags,
+            ...(a1 ? { output: a1 } : {}),
+            ...(fps !== undefined ? { fps } : {}),
+            ...(crf !== undefined ? { crf } : {}),
           });
+        }
         case 'stop':
           return c.stopRecording();
         case 'status':
@@ -103,16 +203,20 @@ const COMMANDS: Record<string, ReplCommand> = {
         case 'clip': {
           const seconds = Number(a1);
           if (!Number.isFinite(seconds) || seconds <= 0) throw usage('record');
+          const fps = flags.fps ?? optionalNumber(a3);
           return c.recordClip(Math.round(seconds * 1000), {
-            output: a2,
-            fps: optionalNumber(a3),
+            ...flags,
+            ...(a2 ? { output: a2 } : {}),
+            ...(fps !== undefined ? { fps } : {}),
           });
         }
         case 'run': {
           if (!a1) throw usage('record');
+          const fps = flags.fps ?? optionalNumber(a3);
           return c.runStoryboard(a1, {
-            output: a2,
-            fps: optionalNumber(a3),
+            ...flags,
+            ...(a2 ? { output: a2 } : {}),
+            ...(fps !== undefined ? { fps } : {}),
           });
         }
         default:

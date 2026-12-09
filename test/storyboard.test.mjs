@@ -18,8 +18,10 @@ function fakeDriver(failAtExec) {
       events.push(['startRecording', opts]);
       active = {
         output: opts?.output ?? '/tmp/test.mp4',
+        backend: opts?.backend === 'framebuffer' || opts?.clock === 'fixed' ? 'framebuffer' : 'x11grab',
+        clock: opts?.clock ?? 'realtime',
         pid: 1,
-        fps: 60,
+        fps: opts?.fps ?? 60,
         crf: 18,
         cursor: true,
         display: ':99',
@@ -28,6 +30,9 @@ function fakeDriver(failAtExec) {
         elapsedMs: 0,
       };
       return active;
+    },
+    async waitFrames(frames) {
+      events.push(['waitFrames', frames]);
     },
     async stopRecording() {
       events.push(['stopRecording']);
@@ -135,4 +140,42 @@ test('executeStoryboard dryRun validates without calling driver and rejects malf
   assert.ok(logs.some((l) => l.includes('key Escape')));
   assert.throws(() => validateStoryboard({}), { code: 'bad_request' });
   assert.throws(() => validateStoryboard({ steps: ['not-an-object'] }), { code: 'bad_request' });
+});
+
+test('executeStoryboard forwards backend/clock options and waits by frames in fixed-timestep mode', async () => {
+  const { driver, events } = fakeDriver();
+  await executeStoryboard(
+    driver,
+    {
+      name: 'fixed-demo',
+      fps: 60,
+      backend: 'framebuffer',
+      clock: 'fixed',
+      codec: 'hevc',
+      width: 1280,
+      height: 720,
+      scale: 'logical',
+      preroll: 0.5,
+      postroll: 0.25,
+      steps: [{ exec: ':look 0 0', wait: 1.0 }],
+    },
+    { output: '/tmp/fixed.mp4' },
+  );
+
+  const startCall = events.find((e) => e[0] === 'startRecording');
+  assert.deepEqual(startCall[1], {
+    output: '/tmp/fixed.mp4',
+    fps: 60,
+    crf: undefined,
+    cursor: undefined,
+    fullScreen: undefined,
+    backend: 'framebuffer',
+    clock: 'fixed',
+    codec: 'hevc',
+    width: 1280,
+    height: 720,
+    scale: 'logical',
+  });
+  const waits = events.filter((e) => e[0] === 'waitFrames').map((e) => e[1]);
+  assert.deepEqual(waits, [30, 60, 15]);
 });

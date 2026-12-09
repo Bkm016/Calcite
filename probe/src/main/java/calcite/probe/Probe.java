@@ -288,8 +288,9 @@ public final class Probe {
         BlockTerrain terrain = new BlockTerrain(g, ref, world);
         Actions actions = new Actions(g, ref, world, aim, controls);
         Render r = new Render(g, ref);
+        FramebufferRecorder fbRecorder = new FramebufferRecorder(g, hooks, this::sendEvent);
         Ops.Module[] modules = {
-                world, controls, status, actions, r,
+                world, controls, status, actions, r, fbRecorder,
                 new Session(g, ref),
                 new Worlds(g, ref),
                 new Inventory(g, ref, menus),

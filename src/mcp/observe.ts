@@ -100,20 +100,58 @@ export function registerObserveTools({ server, manager }: ToolContext): void {
     },
   );
 
+  const recordBackend = z
+    .enum(['auto', 'framebuffer', 'x11grab'])
+    .optional()
+    .describe(
+      'Capture backend: "auto" (Linux realtime -> x11grab; macOS/Windows/fixed -> framebuffer), "framebuffer" (OpenGL PBO), or "x11grab" (Linux X11)',
+    );
+  const recordClock = z
+    .enum(['realtime', 'fixed'])
+    .optional()
+    .describe(
+      'Recording clock: "realtime" (wall-clock sampling, default) or "fixed" (deterministic 1/fps client timestep; zero dropped/duplicate frames, does not affect server)',
+    );
+  const recordCodec = z
+    .enum(['auto', 'h264', 'hevc', 'h264_videotoolbox', 'hevc_videotoolbox', 'libx264', 'libx265'])
+    .optional()
+    .describe('Video encoder for framebuffer backend (default "auto": VideoToolbox on macOS, libx264 elsewhere)');
+  const recordWidth = z.number().int().min(2).max(7680).optional().describe('Explicit output width in pixels (framebuffer backend)');
+  const recordHeight = z.number().int().min(2).max(4320).optional().describe('Explicit output height in pixels (framebuffer backend)');
+  const recordScale = z
+    .union([z.enum(['native', 'logical']), z.number().positive().max(4)])
+    .optional()
+    .describe('Retina / output resolution scale for framebuffer backend: "native" (default), "logical" (1x window), or numeric multiplier');
+
   tool(
     server,
     'start_recording',
     {
       title: 'Start video recording',
       description:
-        'Starts recording the client window to an MP4 file (Linux X11/Xvfb with ffmpeg). Automatically turns rendering on while recording and restores it on stop.',
+        'Starts recording the client to an MP4 file (cross-platform OpenGL framebuffer PBO readback with VideoToolbox on macOS, or Linux X11 x11grab). Supports realtime and fixed-timestep clocks without stealing window focus or mouse capture.',
       inputSchema: {
         client: clientName,
         output: z.string().optional().describe('Output MP4 path (defaults to <gameDir>/recordings/calcite-<ts>.mp4)'),
         fps: z.number().int().min(1).max(120).optional().describe('Target frames per second (default 30)'),
-        crf: z.number().int().min(0).max(51).optional().describe('H.264 CRF quality 0-51, lower is sharper (default 20)'),
-        cursor: z.boolean().optional().describe('Draw the mouse cursor (default true)'),
-        fullScreen: z.boolean().optional().describe('Record the entire X11 display instead of cropping to the Minecraft window'),
+        crf: z
+          .number()
+          .int()
+          .min(0)
+          .max(51)
+          .optional()
+          .describe('Quality 0-51, lower is sharper (mapped to VideoToolbox -q:v on macOS; default 20)'),
+        backend: recordBackend,
+        clock: recordClock,
+        codec: recordCodec,
+        width: recordWidth,
+        height: recordHeight,
+        scale: recordScale,
+        cursor: z.boolean().optional().describe('Draw the X11 mouse cursor (x11grab only, default true)'),
+        fullScreen: z
+          .boolean()
+          .optional()
+          .describe('Record the entire X11 display instead of cropping to the Minecraft window (x11grab only)'),
       },
     },
     async ({ client, ...opts }) => manager.resolve(client).startRecording(opts),
@@ -124,7 +162,8 @@ export function registerObserveTools({ server, manager }: ToolContext): void {
     'stop_recording',
     {
       title: 'Stop video recording',
-      description: 'Stops the active video recording, finalizes the MP4 file, and returns its path and video metadata.',
+      description:
+        'Stops the active video recording, restores the client clock if fixed-timestep was used, finalizes the MP4 file, and returns its path and video metadata.',
       inputSchema: { client: clientName },
     },
     async ({ client }) => manager.resolve(client).stopRecording(),
@@ -135,15 +174,25 @@ export function registerObserveTools({ server, manager }: ToolContext): void {
     'record_clip',
     {
       title: 'Record video clip',
-      description: 'Records a fixed-length MP4 video clip of the client window and returns its path and metadata.',
+      description:
+        'Records a fixed-length MP4 video clip and returns its path and metadata. Under clock "fixed", captures exactly round(durationSeconds * fps) deterministic frames.',
       inputSchema: {
         client: clientName,
         durationSeconds: z.number().positive().max(300).describe('Clip duration in seconds (up to 300)'),
         output: z.string().optional().describe('Output MP4 path (defaults to <gameDir>/recordings/calcite-<ts>.mp4)'),
         fps: z.number().int().min(1).max(120).optional().describe('Target frames per second (default 30)'),
-        crf: z.number().int().min(0).max(51).optional().describe('H.264 CRF quality 0-51, lower is sharper (default 20)'),
-        cursor: z.boolean().optional().describe('Draw the mouse cursor (default true)'),
-        fullScreen: z.boolean().optional().describe('Record the entire X11 display instead of cropping to the Minecraft window'),
+        crf: z.number().int().min(0).max(51).optional().describe('Quality 0-51, lower is sharper (default 20)'),
+        backend: recordBackend,
+        clock: recordClock,
+        codec: recordCodec,
+        width: recordWidth,
+        height: recordHeight,
+        scale: recordScale,
+        cursor: z.boolean().optional().describe('Draw the X11 mouse cursor (x11grab only, default true)'),
+        fullScreen: z
+          .boolean()
+          .optional()
+          .describe('Record the entire X11 display instead of cropping to the Minecraft window (x11grab only)'),
       },
     },
     async ({ client, durationSeconds, ...opts }) => manager.resolve(client).recordClip(Math.round(durationSeconds * 1000), opts),
@@ -162,9 +211,15 @@ export function registerObserveTools({ server, manager }: ToolContext): void {
         storyboard: z.record(z.string(), z.unknown()).optional().describe('Inline storyboard object containing a "steps" array'),
         output: z.string().optional().describe('Override output MP4 path'),
         fps: z.number().int().min(1).max(120).optional().describe('Override target fps'),
-        crf: z.number().int().min(0).max(51).optional().describe('Override H.264 CRF quality (0-51)'),
-        cursor: z.boolean().optional().describe('Override mouse cursor capture'),
-        fullScreen: z.boolean().optional().describe('Override full-screen capture'),
+        crf: z.number().int().min(0).max(51).optional().describe('Override quality (0-51)'),
+        backend: recordBackend,
+        clock: recordClock,
+        codec: recordCodec,
+        width: recordWidth,
+        height: recordHeight,
+        scale: recordScale,
+        cursor: z.boolean().optional().describe('Override mouse cursor capture (x11grab only)'),
+        fullScreen: z.boolean().optional().describe('Override full-screen capture (x11grab only)'),
         dryRun: z.boolean().optional().describe('Validate and log timeline without touching the client or ffmpeg'),
       },
     },

@@ -1,8 +1,10 @@
 package calcite.probe;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.StringReader;
@@ -20,7 +22,7 @@ import org.junit.jupiter.api.Test;
 import calcite.probe.api.ClockHook;
 import calcite.probe.boot.HookBridge;
 
-/** Tests render/clock hook planning, and fixed-timestep timer math. */
+/** Tests render/clock hook planning, fixed-timestep timer math, and framebuffer resolution scaling. */
 class HooksTest {
 
     /** Plain stand-in matching Minecraft 1.21+'s {@code DeltaTracker$Timer} field layout. */
@@ -277,5 +279,27 @@ class HooksTest {
         HookBridge.onFrameEnd(null);
         assertEquals(1, startCount.get());
         assertEquals(1, endCount.get());
+    }
+
+    @Test
+    void resolveOutputSizeHandlesRetinaScalingAndEvenDimensions() {
+        // Retina 2x: 1708x960 framebuffer, 854x480 logical window
+        assertArrayEquals(new int[]{1708, 960}, FramebufferRecorder.resolveOutputSize(1708, 960, 854, 480, null, null, null));
+        assertArrayEquals(new int[]{1708, 960}, FramebufferRecorder.resolveOutputSize(1708, 960, 854, 480, null, null, "native"));
+        assertArrayEquals(new int[]{854, 480}, FramebufferRecorder.resolveOutputSize(1708, 960, 854, 480, null, null, "logical"));
+        assertArrayEquals(new int[]{854, 480}, FramebufferRecorder.resolveOutputSize(1708, 960, 854, 480, null, null, 0.5));
+        // Odd framebuffer dimensions rounded down to even
+        assertArrayEquals(new int[]{854, 480}, FramebufferRecorder.resolveOutputSize(855, 481, 855, 481, null, null, "native"));
+        // Explicit width preserves aspect ratio
+        assertArrayEquals(new int[]{1280, 720}, FramebufferRecorder.resolveOutputSize(2560, 1440, 1280, 720, 1280, null, null));
+        // Explicit height preserves aspect ratio
+        assertArrayEquals(new int[]{1280, 720}, FramebufferRecorder.resolveOutputSize(2560, 1440, 1280, 720, null, 720, null));
+        // Explicit odd width & height rounded to even
+        assertArrayEquals(new int[]{1280, 720}, FramebufferRecorder.resolveOutputSize(1708, 960, 854, 480, 1281, 721, null));
+        // Invalid scale or oversized derived resolution rejected
+        assertThrows(ProbeException.class, () -> FramebufferRecorder.resolveOutputSize(1280, 720, 1280, 720, null, null, -1.0));
+        assertThrows(ProbeException.class, () -> FramebufferRecorder.resolveOutputSize(1280, 720, 1280, 720, null, null, "bogus"));
+        assertThrows(ProbeException.class, () -> FramebufferRecorder.resolveOutputSize(3840, 2160, 1920, 1080, null, null, 4.0));
+        assertThrows(ProbeException.class, () -> FramebufferRecorder.resolveOutputSize(3840, 1080, 3840, 1080, null, 4320, null));
     }
 }

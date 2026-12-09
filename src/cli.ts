@@ -9,6 +9,7 @@ import { setLogLevel } from './log.js';
 import { getManifest } from './mojang.js';
 import { runMcpStdio } from './mcp/index.js';
 import { resolvePaths } from './paths.js';
+import { detectAvailableEncoders } from './recorder.js';
 import { runRepl } from './repl.js';
 import { VERSION } from './version.js';
 
@@ -271,6 +272,14 @@ program
         out(`gpu (auto): ${gpuDiag.autoPlan.backend}${gpuDiag.autoPlan.fallbackReason ? ` — ${gpuDiag.autoPlan.fallbackReason}` : ''}`);
       }
       out(`display: ${process.env.DISPLAY ?? 'none (a virtual one will be started)'}`);
+    }
+    const ffmpeg = which('ffmpeg');
+    if (ffmpeg) {
+      const encoders = await detectAvailableEncoders(ffmpeg);
+      const hw = ['h264_videotoolbox', 'hevc_videotoolbox'].filter((e) => encoders.has(e));
+      out(`ffmpeg: ${ffmpeg}${hw.length ? ` (VideoToolbox: ${hw.join(', ')})` : ''}`);
+    } else {
+      out('ffmpeg: missing — needed for video recording');
     }
     if (process.platform === 'darwin') {
       out(

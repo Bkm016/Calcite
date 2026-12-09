@@ -573,6 +573,21 @@ export interface StoryboardStep {
   shot?: string;
 }
 
+/** Video capture backend: OpenGL PBO readback ("framebuffer"), Linux X11 grab ("x11grab"), or platform default ("auto"). */
+export type RecordingBackend = 'auto' | 'framebuffer' | 'x11grab';
+
+/** Concrete resolved recording backend. */
+export type ResolvedRecordingBackend = 'framebuffer' | 'x11grab';
+
+/** Video recording clock: real-time wall-clock sampling ("realtime") or deterministic 1/fps step ("fixed"). */
+export type RecordingClock = 'realtime' | 'fixed';
+
+/** Video encoder preference for the framebuffer backend ("auto" prefers VideoToolbox on macOS, libx264 elsewhere). */
+export type RecordingCodec = 'auto' | 'h264' | 'hevc' | 'h264_videotoolbox' | 'hevc_videotoolbox' | 'libx264' | 'libx265';
+
+/** Output resolution scale for the framebuffer backend: full Retina pixels ("native"), 1x logical window ("logical"), or multiplier. */
+export type RecordingScale = 'native' | 'logical' | number;
+
 export interface Storyboard {
   name?: string;
   description?: string;
@@ -581,6 +596,12 @@ export interface Storyboard {
   crf?: number;
   cursor?: boolean;
   fullScreen?: boolean;
+  backend?: RecordingBackend;
+  clock?: RecordingClock;
+  codec?: RecordingCodec;
+  width?: number;
+  height?: number;
+  scale?: RecordingScale;
   /** Seconds to record before running {@link steps} (default 0.3). */
   preroll?: number;
   /** Seconds to record after {@link steps} finish (default 0.5). */
@@ -599,6 +620,12 @@ export interface StoryboardRunOptions {
   crf?: number;
   cursor?: boolean;
   fullScreen?: boolean;
+  backend?: RecordingBackend;
+  clock?: RecordingClock;
+  codec?: RecordingCodec;
+  width?: number;
+  height?: number;
+  scale?: RecordingScale;
   /** Validate and log steps without recording or interacting with the client. */
   dryRun?: boolean;
   onLog?: (line: string) => void;
@@ -616,16 +643,30 @@ export interface RecordOptions {
   output?: string;
   /** Target frames per second, 1-120 (default 30). */
   fps?: number;
-  /** H.264 CRF quality 0-51; lower is sharper (default 20). */
+  /** Quality 0-51 (H.264/H.265 CRF; mapped to VideoToolbox -q:v on macOS); lower is sharper (default 20). */
   crf?: number;
-  /** Draw the X11 mouse cursor in the video (default true). */
+  /** Draw the X11 mouse cursor in the video (x11grab only, default true). */
   cursor?: boolean;
-  /** Capture the full X11 display instead of cropping to the Minecraft window (default false). */
+  /** Capture the full X11 display instead of cropping to the Minecraft window (x11grab only, default false). */
   fullScreen?: boolean;
-  /** Optional libx264 preset override (default: "ultrafast" for >= 45fps, else "veryfast"). */
+  /** Optional libx264/libx265 preset override (default: "ultrafast" for >= 45fps, else "veryfast"). */
   preset?: string;
-  /** Milliseconds to wait after enabling on-demand rendering before spawning ffmpeg (default 250). */
+  /** Milliseconds to wait after enabling on-demand rendering before capturing (default 250). */
   warmupMs?: number;
+  /** Capture backend: "auto" (Linux realtime -> x11grab; macOS/Windows/fixed -> framebuffer), "framebuffer", or "x11grab". */
+  backend?: RecordingBackend;
+  /** Recording clock: "realtime" (wall-clock sampling, default) or "fixed" (deterministic 1/fps client timestep). */
+  clock?: RecordingClock;
+  /** Video encoder preference for the framebuffer backend (default "auto": VideoToolbox on macOS, libx264 elsewhere). */
+  codec?: RecordingCodec;
+  /** Explicit output video width in pixels (framebuffer backend; rounded down to even; preserves aspect if height omitted). */
+  width?: number;
+  /** Explicit output video height in pixels (framebuffer backend; rounded down to even; preserves aspect if width omitted). */
+  height?: number;
+  /** Retina / framebuffer scaling (framebuffer backend): "native" (default), "logical" (1x window size), or numeric multiplier. */
+  scale?: RecordingScale;
+  /** Fixed-timestep only: pace wall-clock speed to at most 1x real time so servers stay in sync while never dropping frames when slow (default true). */
+  pace?: boolean;
 }
 
 export interface RecordingStatus {
@@ -634,8 +675,16 @@ export interface RecordingStatus {
   fps: number;
   crf: number;
   cursor: boolean;
-  display: string;
+  backend: ResolvedRecordingBackend;
+  clock: RecordingClock;
+  encoder?: string;
+  display?: string;
   region: RecordingRegion;
+  framebufferWidth?: number;
+  framebufferHeight?: number;
+  windowWidth?: number;
+  windowHeight?: number;
+  scaleFactor?: number;
   startedAt: number;
   elapsedMs: number;
 }
@@ -648,6 +697,10 @@ export interface RecordingResult {
   width?: number;
   height?: number;
   bytes?: number;
+  backend?: ResolvedRecordingBackend;
+  clock?: RecordingClock;
+  encoder?: string;
+  droppedFrames?: number;
 }
 
 export interface ClientStatus {

@@ -41,10 +41,12 @@ test('commands parse their arguments', async () => {
   await execute(client, ':transfer oak_log 3 inventory');
   await execute(client, ':call ext:hello {"name": "a b"}');
   await execute(client, ':record start /tmp/demo.mp4 60 18');
+  await execute(client, ':record start /tmp/fb.mp4 backend=framebuffer clock=fixed fps=60 width=1280 height=720 scale=logical codec=hevc');
   await execute(client, ':record status');
   await execute(client, ':record stop');
   await execute(client, ':record clip 2.5 /tmp/clip.mp4 30');
-  await execute(client, ':record run /tmp/story.json /tmp/out.mp4 60');
+  await execute(client, ':record clip 3 /tmp/fixed.mp4 --backend framebuffer --clock fixed --fps 60');
+  await execute(client, ':record run /tmp/story.json /tmp/out.mp4 60 backend=framebuffer clock=fixed');
   await execute(client, ':focus');
   await execute(client, ':mouse 426 158 0.4');
   await execute(client, ':mclick 530 316 3');
@@ -58,10 +60,15 @@ test('commands parse their arguments', async () => {
     ['transfer', 'oak_log', { count: 3, to: 'inventory' }],
     ['call', 'ext:hello', { name: 'a b' }],
     ['startRecording', { output: '/tmp/demo.mp4', fps: 60, crf: 18 }],
+    [
+      'startRecording',
+      { output: '/tmp/fb.mp4', backend: 'framebuffer', clock: 'fixed', fps: 60, width: 1280, height: 720, scale: 'logical', codec: 'hevc' },
+    ],
     ['recording'],
     ['stopRecording'],
     ['recordClip', 2500, { output: '/tmp/clip.mp4', fps: 30 }],
-    ['runStoryboard', '/tmp/story.json', { output: '/tmp/out.mp4', fps: 60 }],
+    ['recordClip', 3000, { output: '/tmp/fixed.mp4', backend: 'framebuffer', clock: 'fixed', fps: 60 }],
+    ['runStoryboard', '/tmp/story.json', { output: '/tmp/out.mp4', fps: 60, backend: 'framebuffer', clock: 'fixed' }],
     ['focusWindow'],
     ['mouseMove', 426, 158, { durationMs: 400 }],
     ['mouseClick', { x: 530, y: 316, button: 3 }],
@@ -82,6 +89,9 @@ test('bad input reports usage', async () => {
   await assert.rejects(execute(client, ':goto 10'), { code: 'bad_request', message: 'usage: :goto <x> <z> [y]' });
   await assert.rejects(execute(client, ':dig 1 two 3'), { code: 'bad_request' });
   await assert.rejects(execute(client, ':wait -1'), { code: 'bad_request' });
+  await assert.rejects(execute(client, ':record start backend=nope'), { code: 'bad_request' });
+  await assert.rejects(execute(client, ':record start clock=turbo'), { code: 'bad_request' });
+  await assert.rejects(execute(client, ':record start unknown=1'), { code: 'bad_request' });
   await assert.rejects(execute(client, ':nope'), { code: 'unknown_command' });
   await assert.rejects(execute(client, ':toString'), { code: 'unknown_command' });
   assert.deepEqual(calls, []);

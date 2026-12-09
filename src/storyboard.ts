@@ -28,6 +28,8 @@ export interface StoryboardDriver {
   keyPress(key: string, opts?: KeyPressOptions): Promise<void>;
   panLook(opts: PanLookOptions): Promise<{ yaw: number; pitch: number }>;
   screenshot(): Promise<{ png: Buffer }>;
+  /** Optional deterministic frame wait used when recording under the "fixed" clock. */
+  waitFrames?(count: number, timeoutMs?: number): Promise<void>;
 }
 
 /** Validates a storyboard object loaded from JSON or passed programmatically. */
@@ -73,12 +75,23 @@ export async function loadStoryboardFile(filePath: string): Promise<Storyboard> 
   return validateStoryboard(parsed);
 }
 
+async function waitSeconds(driver: StoryboardDriver, seconds: number, fixedFps: number | null): Promise<void> {
+  if (seconds <= 0) return;
+  if (fixedFps !== null && driver.waitFrames) {
+    const frames = Math.max(1, Math.round(seconds * fixedFps));
+    await driver.waitFrames(frames, Math.max(60_000, Math.round(seconds * 10_000) + 30_000));
+    return;
+  }
+  await sleep(Math.round(seconds * 1000));
+}
+
 async function runStep(
   driver: StoryboardDriver,
   step: StoryboardStep,
   phase: 'setup' | 'step' | 'teardown',
   tStart: number | null,
   dryRun: boolean,
+  fixedFps: number | null,
   shots: string[],
   logLine: (line: string) => void,
 ): Promise<void> {
@@ -90,7 +103,7 @@ async function runStep(
     const sec = step.wait;
     if (!Number.isFinite(sec) || sec < 0) throw new CalciteError('bad_request', `Invalid wait seconds: ${step.wait}`);
     logLine(`${prefix} wait ${sec.toFixed(2)}s`);
-    if (!dryRun && sec > 0) await sleep(Math.round(sec * 1000));
+    if (!dryRun && sec > 0) await waitSeconds(driver, sec, fixedFps);
   }
 
   if (step.exec !== undefined) {
@@ -192,9 +205,15 @@ export async function executeStoryboard(
     crf: opts.crf ?? sb.crf,
     cursor: opts.cursor ?? sb.cursor,
     fullScreen: opts.fullScreen ?? sb.fullScreen,
+    ...(opts.backend !== undefined || sb.backend !== undefined ? { backend: opts.backend ?? sb.backend } : {}),
+    ...(opts.clock !== undefined || sb.clock !== undefined ? { clock: opts.clock ?? sb.clock } : {}),
+    ...(opts.codec !== undefined || sb.codec !== undefined ? { codec: opts.codec ?? sb.codec } : {}),
+    ...(opts.width !== undefined || sb.width !== undefined ? { width: opts.width ?? sb.width } : {}),
+    ...(opts.height !== undefined || sb.height !== undefined ? { height: opts.height ?? sb.height } : {}),
+    ...(opts.scale !== undefined || sb.scale !== undefined ? { scale: opts.scale ?? sb.scale } : {}),
   };
-  const prerollMs = Math.max(0, Math.round((sb.preroll ?? 0.3) * 1000));
-  const postrollMs = Math.max(0, Math.round((sb.postroll ?? 0.5) * 1000));
+  const prerollSec = Math.max(0, sb.preroll ?? 0.3);
+  const postrollSec = Math.max(0, sb.postroll ?? 0.5);
 
   const setup = sb.setup ?? [];
   const teardown = sb.teardown ?? [];
@@ -204,16 +223,16 @@ export async function executeStoryboard(
   if (sb.name) logLine(`[storyboard] ${sb.name}`);
 
   for (const step of setup) {
-    await runStep(driver, step, 'setup', null, dryRun, shots, logLine);
+    await runStep(driver, step, 'setup', null, dryRun, null, shots, logLine);
   }
 
   if (dryRun) {
     for (const step of sb.steps) {
-      await runStep(driver, step, 'step', null, true, shots, logLine);
+      await runStep(driver, step, 'step', null, true, null, shots, logLine);
       stepsExecuted++;
     }
     for (const step of teardown) {
-      await runStep(driver, step, 'teardown', null, true, shots, logLine);
+      await runStep(driver, step, 'teardown', null, true, null, shots, logLine);
     }
     return { shots, stepsExecuted, dryRun: true };
   }
@@ -221,15 +240,16 @@ export async function executeStoryboard(
   let recording: RecordingResult | undefined;
   let started = false;
   try {
-    await driver.startRecording(recOpts);
+    const recStatus = await driver.startRecording(recOpts);
     started = true;
+    const fixedFps = recStatus.clock === 'fixed' ? recStatus.fps : null;
     const tStart = Date.now();
-    if (prerollMs > 0) await sleep(prerollMs);
+    if (prerollSec > 0) await waitSeconds(driver, prerollSec, fixedFps);
     for (const step of sb.steps) {
-      await runStep(driver, step, 'step', tStart, false, shots, logLine);
+      await runStep(driver, step, 'step', tStart, false, fixedFps, shots, logLine);
       stepsExecuted++;
     }
-    if (postrollMs > 0) await sleep(postrollMs);
+    if (postrollSec > 0) await waitSeconds(driver, postrollSec, fixedFps);
     recording = await driver.stopRecording();
     started = false;
   } finally {
@@ -237,7 +257,7 @@ export async function executeStoryboard(
       await driver.stopRecording().catch(() => undefined);
     }
     for (const step of teardown) {
-      await runStep(driver, step, 'teardown', null, false, shots, logLine).catch(() => undefined);
+      await runStep(driver, step, 'teardown', null, false, null, shots, logLine).catch(() => undefined);
     }
   }
 
