@@ -44,8 +44,30 @@ test('probeConfig lists numbered entries in order', () => {
     '',
   ]);
   assert.match(
-    probeConfig({ port: 1, token: 't', mappings: [], version: 'v', extensions: [], headless: false, render: 'auto' }),
-    /^render=off$/m,
+    probeConfig({
+      port: 1,
+      token: 't',
+      mappings: [],
+      version: 'v',
+      extensions: [],
+      headless: false,
+      render: 'auto',
+      windowMode: 'visible',
+    }),
+    /^windowMode=visible$/m,
+  );
+  assert.match(
+    probeConfig({
+      port: 1,
+      token: 't',
+      mappings: [],
+      version: 'v',
+      extensions: [],
+      headless: false,
+      render: 'auto',
+      windowMode: 'background',
+    }),
+    /^windowMode=background$/m,
   );
 });
 
@@ -123,8 +145,21 @@ test('gameJvmArgs', () => {
       '-Dsun.stdout.encoding=UTF-8',
       '-Dsun.stderr.encoding=UTF-8',
     ];
-    assert.deepEqual(gameJvmArgs({ headless: false }), ['-Xmx2G', ...utf8]);
-    assert.deepEqual(gameJvmArgs({ headless: true, agent: 'probe.jar=a.properties', memory: '4G', extra: ['-Dx=1'] }), [
+    assert.deepEqual(gameJvmArgs({ headless: false, platform: 'linux' }), ['-Xmx2G', ...utf8]);
+    assert.deepEqual(gameJvmArgs({ headless: false, platform: 'darwin' }), ['-XstartOnFirstThread', '-Xmx2G', ...utf8]);
+    assert.deepEqual(gameJvmArgs({ headless: false, platform: 'darwin', background: true }), [
+      '-XstartOnFirstThread',
+      '-Dapple.awt.UIElement=true',
+      '-Xmx2G',
+      ...utf8,
+    ]);
+    assert.deepEqual(gameJvmArgs({ headless: true, platform: 'darwin', background: true }), ['-Djoml.nounsafe=true', '-Xmx2G', ...utf8]);
+    assert.deepEqual(gameJvmArgs({ headless: false, platform: 'darwin', extra: ['-XstartOnFirstThread'] }), [
+      '-Xmx2G',
+      ...utf8,
+      '-XstartOnFirstThread',
+    ]);
+    assert.deepEqual(gameJvmArgs({ headless: true, platform: 'linux', agent: 'probe.jar=a.properties', memory: '4G', extra: ['-Dx=1'] }), [
       '-Djoml.nounsafe=true',
       '-javaagent:probe.jar=a.properties',
       '-Xmx4G',

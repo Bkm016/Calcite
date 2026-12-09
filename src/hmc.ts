@@ -156,6 +156,8 @@ export function runHmc(opts: HmcRunOptions): HmcRun {
     'hmc.files.location': opts.location,
     'hmc.jline.enabled': 'false',
     'hmc.log.console-level': 'INFO',
+    // Keep the HeadlessMC launcher JVM headless on macOS so it never spawns a Dock icon or steals focus.
+    ...(process.platform === 'darwin' ? { 'java.awt.headless': 'true' } : {}),
     ...UTF8_CONSOLE_PROPS,
     ...javaProxyProps(),
     ...opts.props,

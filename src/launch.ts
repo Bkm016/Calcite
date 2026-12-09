@@ -17,6 +17,8 @@ export interface ProbeSettings {
   extensions: string[];
   headless: boolean;
   render: RenderMode;
+  /** GLFW window mode: "visible" (non-focus-stealing macOS window), "background" (hidden window), or "default". */
+  windowMode?: 'default' | 'visible' | 'background';
 }
 
 /** The probe's settings file: the agent argument only names it, since its paths may contain spaces. */
@@ -29,6 +31,7 @@ export function probeConfig(s: ProbeSettings): string {
     ...s.extensions.map((jar, i) => `extensions.${i + 1}=${propValue(jar)}`),
     `headless=${s.headless}`,
     `render=${s.render === 'always' ? 'on' : 'off'}`,
+    ...(s.windowMode && s.windowMode !== 'default' ? [`windowMode=${s.windowMode}`] : []),
     'exitOnDisconnect=true',
     '',
   ].join('\n');
@@ -61,17 +64,31 @@ export interface JvmSettings {
   headless: boolean;
   memory?: string;
   extra?: string[];
+  /** Target platform (when "darwin" and not headless, ensures -XstartOnFirstThread for GLFW/Cocoa). */
+  platform?: NodeJS.Platform;
+  /** Unattended background mode (on macOS, adds -Dapple.awt.UIElement=true to avoid Dock focus bounce). */
+  background?: boolean;
 }
 
 /** JVM arguments for the game: the probe agent, heap size, UTF-8 console, proxy settings and the caller's own arguments. */
 export function gameJvmArgs(s: JvmSettings): string[] {
+  const extra = s.extra ?? [];
+  const macArgs: string[] = [];
+  if (s.platform === 'darwin' && !s.headless) {
+    // macOS requires GLFW/AppKit calls on thread 0; pass explicitly so older versions / custom loaders never miss it.
+    if (!extra.includes('-XstartOnFirstThread')) macArgs.push('-XstartOnFirstThread');
+    if (s.background && !extra.some((a) => a.startsWith('-Dapple.awt.UIElement='))) {
+      macArgs.push('-Dapple.awt.UIElement=true');
+    }
+  }
   return [
     // HeadlessMC's stubbed LWJGL buffers have no native address; JOML's Unsafe path writes to it and crashes the JVM
     ...(s.headless ? ['-Djoml.nounsafe=true'] : []),
+    ...macArgs,
     ...(s.agent ? [`-javaagent:${s.agent}`] : []),
     `-Xmx${s.memory ?? '2G'}`,
     ...Object.entries({ ...UTF8_CONSOLE_PROPS, ...javaProxyProps() }).map(([k, v]) => `-D${k}=${v}`),
-    ...(s.extra ?? []),
+    ...extra,
   ];
 }
 

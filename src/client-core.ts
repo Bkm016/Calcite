@@ -62,6 +62,7 @@ export abstract class ClientCore extends EventEmitter<ClientEvents> {
   readonly paths: CalcitePaths;
   readonly gameDir: string;
   readonly render: RenderMode;
+  readonly background: boolean;
   readonly gpu: GpuMode;
   readonly account: Account;
   readonly server?: ServerAddress;
@@ -104,7 +105,9 @@ export abstract class ClientCore extends EventEmitter<ClientEvents> {
     this.options = options;
     this.paths = options.paths ?? resolvePaths();
     this.gameDir = join(this.paths.instances, options.name);
-    this.render = options.render ?? 'on-demand';
+    this.background = options.background ?? false;
+    // On macOS interactive mode (default), keep rendering on so the human user gets a live playable window immediately.
+    this.render = options.render ?? (process.platform === 'darwin' && !this.background ? 'always' : 'on-demand');
     this.gpu = parseGpuMode(options.gpu);
     this.account = options.account ?? { type: 'offline', username: defaultUsername(options.name) };
     if (this.account.type === 'offline' && !/^[A-Za-z0-9_]{3,16}$/.test(this.account.username)) {
@@ -242,9 +245,18 @@ export abstract class ClientCore extends EventEmitter<ClientEvents> {
       );
     }
 
-    // offline accounts may only render on a virtual display (HeadlessMC); on-demand clients stay invisible when Xvfb exists
+    // offline accounts may only render on a virtual display (HeadlessMC); on-demand/background clients stay invisible when Xvfb exists
     const hasVirtualDisplay = process.env.DISPLAY && process.env.CALCITE_DISPLAY_KIND === 'xvfb';
-    const forceVirtual = !hasVirtualDisplay && (this.account.type === 'offline' || (this.render === 'on-demand' && which('Xvfb') !== null));
+    const forceVirtual =
+      !hasVirtualDisplay &&
+      (this.account.type === 'offline' || ((this.render === 'on-demand' || this.background) && which('Xvfb') !== null));
+    const windowMode: 'default' | 'visible' | 'background' = this.headlessValue
+      ? 'default'
+      : this.background
+        ? 'background'
+        : process.platform === 'darwin'
+          ? 'visible'
+          : 'default';
     const effectiveGpu: GpuMode = this.autoSoftwareFallbackReason ? 'off' : this.gpu;
     const run = await GameRun.open({
       dir: this.paths.probe,
@@ -255,6 +267,7 @@ export abstract class ClientCore extends EventEmitter<ClientEvents> {
         extensions: this.extensionJars,
         headless: this.headlessValue,
         render: this.render,
+        windowMode,
       },
       display: this.headlessValue ? undefined : { forceVirtual, gpu: effectiveGpu },
     });
@@ -298,9 +311,15 @@ export abstract class ClientCore extends EventEmitter<ClientEvents> {
       this.events.push(event);
       this.emit('event', event);
     });
+    // In macOS interactive mode, do not throttle the human player to 30 fps (allows smooth play and 60fps capture).
+    const interactiveMac = process.platform === 'darwin' && !this.headlessValue && !this.background;
     await writeOptions(
       this.gameDir,
-      defaultOptions({ renderDistance: this.options.renderDistance, maxFps: this.options.maxFps, language: this.options.language }),
+      defaultOptions({
+        renderDistance: this.options.renderDistance,
+        maxFps: this.options.maxFps ?? (interactiveMac ? 120 : undefined),
+        language: this.options.language,
+      }),
     );
 
     const jvmArgs = gameJvmArgs({
@@ -308,6 +327,8 @@ export abstract class ClientCore extends EventEmitter<ClientEvents> {
       headless: this.headlessValue,
       memory: this.options.memory,
       extra: this.options.jvmArgs,
+      platform: process.platform,
+      background: this.background,
     });
     const gameArgs = [...(this.server ? joinArgs(this.server, supportsQuickPlay(json)) : []), ...(this.options.gameArgs ?? [])];
     const offline = this.account.type === 'offline';
@@ -675,6 +696,7 @@ export abstract class ClientCore extends EventEmitter<ClientEvents> {
       phase: this.phaseValue,
       render: this.render,
       headless: this.headlessValue,
+      ...(this.background ? { background: true } : {}),
       gpu: this.gpuStatus ? { ...this.gpuStatus } : undefined,
       display: this.displayName,
       recording: this.activeRecording(),

@@ -63,3 +63,11 @@ test('Client defaults gpu to auto and rejects invalid gpu values', () => {
     (err) => err instanceof CalciteError && err.code === 'bad_gpu',
   );
 });
+
+test('Client exposes background option in status', () => {
+  const paths = resolvePaths('/tmp/calcite-unused');
+  const interactive = new Client({ name: 'mac1', version: '1.21.11', paths });
+  assert.equal(interactive.status().background, undefined);
+  const bg = new Client({ name: 'mac2', version: '1.21.11', background: true, paths });
+  assert.equal(bg.status().background, true);
+});

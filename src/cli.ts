@@ -41,7 +41,8 @@ interface LaunchOptions {
   seed?: string;
   username?: string;
   microsoft?: string | true;
-  render: RenderMode;
+  render?: RenderMode;
+  background: boolean;
   gpu: GpuMode;
   java?: string;
   javaDownload: boolean;
@@ -72,7 +73,14 @@ program
   .option('--seed <seed>', 'seed of a new world')
   .option('-u, --username <name>', 'offline username (default: the client name)')
   .option('-m, --microsoft [account]', 'use a stored Microsoft account (primary one, or by name)')
-  .addOption(new Option('-r, --render <mode>', 'renderer mode').choices(['on-demand', 'always', 'off']).default('on-demand'))
+  .addOption(
+    new Option('-r, --render <mode>', 'renderer mode (default: always on macOS interactive, on-demand elsewhere)').choices([
+      'on-demand',
+      'always',
+      'off',
+    ]),
+  )
+  .option('--background', 'unattended background mode (hides window on macOS, prefers Xvfb on Linux)', false)
   .option(
     '--gpu <mode>',
     'Linux GPU rendering: auto, off, /dev/dri/renderD*, egl[N], index, vendor (nvidia|amd|intel), or xorg[:<target>]',
@@ -96,6 +104,7 @@ program
       world: o.world ? { name: o.world, gameMode: o.gameMode, seed: o.seed } : undefined,
       account,
       render: o.render,
+      background: o.background,
       gpu: o.gpu,
       javaPath: o.java,
       allowJavaDownload: o.javaDownload,
@@ -263,6 +272,11 @@ program
       }
       out(`display: ${process.env.DISPLAY ?? 'none (a virtual one will be started)'}`);
     }
+    if (process.platform === 'darwin') {
+      out(
+        'macos: rendering/screenshots/recording require a Microsoft account (`calcite login`; HeadlessMC restricts offline rendering to Linux Xvfb)',
+      );
+    }
     try {
       const accounts = await listAccounts(paths);
       out(`accounts: ${accounts.map((a) => a.name).join(', ') || 'none'}`);
@@ -281,13 +295,14 @@ program
   .command('mcp')
   .description('Run the MCP server on stdio')
   .addOption(new Option('-r, --render <mode>', 'default renderer mode').choices(['on-demand', 'always', 'off']))
+  .option('--background', 'default unattended background mode for launched clients')
   .option('--gpu <mode>', 'default Linux GPU rendering mode (auto, off, or device)')
   .option('--memory <size>', 'default max heap')
   .option('--ext <jar>', 'probe extension jar or URL loaded into every client (repeatable)', collect, [])
-  .action(async (o: { render?: RenderMode; gpu?: GpuMode; memory?: string; ext: string[] }) => {
+  .action(async (o: { render?: RenderMode; background?: boolean; gpu?: GpuMode; memory?: string; ext: string[] }) => {
     // stdout belongs to the protocol; logs go to stderr
     await runMcpStdio({
-      defaults: { render: o.render, gpu: o.gpu, memory: o.memory, extensions: o.ext.length ? o.ext : undefined },
+      defaults: { render: o.render, background: o.background, gpu: o.gpu, memory: o.memory, extensions: o.ext.length ? o.ext : undefined },
     });
   });
 

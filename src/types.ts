@@ -93,10 +93,17 @@ export interface ClientOptions {
   /** Account: offline (any username, for online-mode=false servers) or a stored Microsoft account. */
   account?: Account;
   /**
-   * World rendering: 'off' (no renderer, cheapest, no screenshots), 'on-demand' (renders only for screenshots,
-   * default), 'always'. Rendering needs a display (Linux: DISPLAY or Xvfb) and, with an offline account, Linux.
+   * World rendering: 'off' (no renderer, cheapest, no screenshots), 'on-demand' (renders only for screenshots/recording),
+   * 'always' (continuous rendering). Defaults to 'always' on macOS interactive mode (when {@link background} is false),
+   * and 'on-demand' elsewhere. Rendering needs a display (Linux: DISPLAY or Xvfb) and, with an offline account, Linux.
    */
   render?: RenderMode;
+  /**
+   * Unattended background mode (default false). On macOS, default mode shows a normal visible window that never steals
+   * focus or keyboard/mouse from the user; setting {@code background: true} hides the GLFW window ({@code GLFW_VISIBLE=false}),
+   * defaults {@code render} to {@code 'on-demand'} and keeps {@code maxFps} low. On Linux, prefers virtual Xvfb display.
+   */
+  background?: boolean;
   /**
    * Linux GPU rendering mode: 'auto' (default, uses hardware GPU via Xvfb + VirtualGL EGL when available and falls
    * back to software rendering), 'off' (force Mesa llvmpipe), or an explicit device ('/dev/dri/renderD128', 'egl0',
@@ -655,6 +662,8 @@ export interface ClientStatus {
   phase: Phase;
   render: RenderMode;
   headless: boolean;
+  /** True when launched in unattended background mode. */
+  background?: boolean;
   /** GPU acceleration backend, target device and live GL_RENDERER / GL_VENDOR once reported. */
   gpu?: GpuStatus;
   /** X11 display attached to this client when rendering on Linux. */

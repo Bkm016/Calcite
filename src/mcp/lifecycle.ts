@@ -50,7 +50,13 @@ export function registerLifecycleTools({ server, manager, paths, defaults }: Too
         render: z
           .enum(['on-demand', 'always', 'off'])
           .optional()
-          .describe('on-demand (default): render only for screenshots; always; off: no renderer at all'),
+          .describe('Renderer mode: "always" (default on macOS interactive), "on-demand" (default on Linux/Windows/background), or "off"'),
+        background: z
+          .boolean()
+          .optional()
+          .describe(
+            'Unattended background mode (default false). On macOS hides the GLFW window; default false keeps a visible playable window that never steals focus',
+          ),
         gpu: z
           .string()
           .optional()
@@ -81,6 +87,7 @@ export function registerLifecycleTools({ server, manager, paths, defaults }: Too
         world: a.world,
         account,
         render: a.render ?? defaults.render,
+        background: a.background ?? defaults.background,
         gpu: a.gpu ?? defaults.gpu,
         memory: a.memory ?? defaults.memory,
         reconnect: a.reconnect ?? defaults.reconnect,

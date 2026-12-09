@@ -88,7 +88,10 @@ export class WindowInput {
     }
     const platform = this.host.platform ?? process.platform;
     if (platform !== 'linux') {
-      throw new CalciteError('unsupported_platform', `Window input currently uses Linux X11 (xdotool) and is not supported on ${platform}`);
+      throw new CalciteError(
+        'unsupported_platform',
+        `Window keyboard/mouse injection uses Linux X11 (xdotool) and is not supported on ${platform} (on macOS operate the window directly, or use cross-platform probe controls like look/panLook/move/command)`,
+      );
     }
     const display = this.host.getDisplay();
     if (!display) {
