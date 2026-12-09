@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -309,8 +310,10 @@ test('VideoRecorder drives framebuffer backend in realtime and fixed-clip modes'
     const port = Number(process.argv[iIdx + 1].split(':').pop());
     const out = process.argv[process.argv.length - 1];
     const sock = net.connect(port, '127.0.0.1');
-    sock.on('end', () => { fs.writeFileSync(out, Buffer.alloc(2048, 2)); process.exit(0); });
-    sock.on('error', () => process.exit(1));
+    // Let the socket close naturally after EOF; exiting here can reset the connection on Windows.
+    sock.on('end', () => fs.writeFileSync(out, Buffer.alloc(2048, 2)));
+    sock.on('error', (err) => { console.error(err); process.exitCode = 1; });
+    sock.resume();
   `;
   const fakeFixed = `
     const fs = require('node:fs');
@@ -320,6 +323,10 @@ test('VideoRecorder drives framebuffer backend in realtime and fixed-clip modes'
 
   let activeServer = null;
   let activeSocket = null;
+  t.after(() => {
+    activeSocket?.destroy();
+    activeServer?.close();
+  });
   let nextScript = fakeRealtime;
   let renderDisabled = false;
   const recorder = new VideoRecorder({
@@ -359,12 +366,13 @@ test('VideoRecorder drives framebuffer backend in realtime and fixed-clip modes'
     },
     stopProbeRecording: async () => {
       probeCalls.push(['stop']);
+      const socketClosed = activeSocket ? once(activeSocket, 'close') : undefined;
       activeSocket?.end();
       activeSocket = null;
       if (activeServer) {
         const srv = activeServer;
         activeServer = null;
-        await new Promise((r) => srv.close(r));
+        await Promise.all([socketClosed, new Promise((r) => srv.close(r))]);
       }
       const lastStart = probeCalls.filter((c) => c[0] === 'start').at(-1)?.[1];
       const isFixed = lastStart?.clock === 'fixed';
@@ -393,7 +401,8 @@ test('VideoRecorder drives framebuffer backend in realtime and fixed-clip modes'
   assert.equal(status.scaleFactor, 2);
   assert.deepEqual(renderCalls, []);
 
-  // Let fake ffmpeg exit cleanly after stopProbeRecording triggers stop
+  // Wait for the connection instead of assuming ffmpeg connected during the startup check.
+  if (!activeSocket) await once(activeServer, 'connection', { signal: AbortSignal.timeout(5000) });
   const stopResult = await recorder.stop();
   assert.equal(stopResult.backend, 'framebuffer');
   assert.equal(stopResult.clock, 'realtime');

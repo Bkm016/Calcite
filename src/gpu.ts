@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { accessSync, constants, existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
-import { delimiter, dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import { CalciteError, type GpuBackend, type GpuMode } from './types.js';
 
 export type GpuVendor = 'nvidia' | 'amd' | 'intel' | 'other';
@@ -313,19 +313,20 @@ export function listEglVendorIcds(probe: Pick<GpuSystemProbe, 'env' | 'readdir' 
     files.push(filePath);
   };
 
+  // The probe describes a Linux filesystem even when the host running the tests is Windows.
   const explicitFiles = probe.env.__EGL_VENDOR_LIBRARY_FILENAMES;
   if (explicitFiles) {
-    for (const p of explicitFiles.split(delimiter)) addFile(p.trim());
+    for (const p of explicitFiles.split(posix.delimiter)) addFile(p.trim());
   } else {
     const dirs = probe.env.__EGL_VENDOR_LIBRARY_DIRS
       ? probe.env.__EGL_VENDOR_LIBRARY_DIRS
-          .split(delimiter)
+          .split(posix.delimiter)
           .map((d) => d.trim())
           .filter(Boolean)
       : EGL_VENDOR_DIRS;
     for (const dir of dirs) {
       for (const entry of (probe.readdir(dir) ?? []).sort()) {
-        if (entry.endsWith('.json')) addFile(join(dir, entry));
+        if (entry.endsWith('.json')) addFile(posix.join(dir, entry));
       }
     }
   }
@@ -381,7 +382,7 @@ export function findLavapipeVulkanIcd(probe: Pick<GpuSystemProbe, 'readdir' | 'e
   for (const dir of VULKAN_ICD_DIRS) {
     for (const entry of (probe.readdir(dir) ?? []).sort()) {
       if (/^lvp_icd.*\.json$/i.test(entry)) {
-        const full = join(dir, entry);
+        const full = posix.join(dir, entry);
         if (probe.exists(full)) return full;
       }
     }
