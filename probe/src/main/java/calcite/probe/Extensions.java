@@ -17,6 +17,8 @@ import java.util.function.Function;
 import calcite.probe.api.Calcite;
 import calcite.probe.api.CalciteException;
 import calcite.probe.api.CalciteExtension;
+import calcite.probe.api.ClockHook;
+import calcite.probe.api.FrameHook;
 import calcite.probe.api.Handler;
 
 /**
@@ -246,6 +248,21 @@ public final class Extensions {
         @Override
         public void log(String message) {
             System.out.println("[calcite:" + id + "] " + message);
+        }
+
+        @Override
+        public AutoCloseable onFrame(FrameHook hook) {
+            return base.onFrame(hook);
+        }
+
+        @Override
+        public AutoCloseable onFrameStart(FrameHook hook) {
+            return base.onFrameStart(hook);
+        }
+
+        @Override
+        public AutoCloseable hookClock(ClockHook hook) {
+            return base.hookClock(hook);
         }
     }
 }

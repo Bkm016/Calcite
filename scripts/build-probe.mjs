@@ -1,7 +1,7 @@
 // Builds vendor/calcite-probe.jar (Java 8 bytecode) from probe/src/main/java.
 // Requires a JDK 9+ (javac --release 8). Uses JAVA_HOME when set, otherwise javac/jar from PATH.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -39,6 +39,13 @@ function main() {
   execFileSync(jdkTool('javac'), [...JAVAC_OPTIONS, '-d', out, ...listJava(src)], {
     stdio: 'inherit',
   });
+  // Keep HookBridge out of AppClassLoader's .class search path so isolated mod loaders (Fabric Knot, Forge/NeoForge)
+  // resolve it cleanly from the bootstrap jar installed in Probe.premain instead of rejecting calcite-probe.jar.
+  const hookBridgeClass = join(out, 'calcite', 'probe', 'boot', 'HookBridge.class');
+  const hookBridgeRes = join(out, 'META-INF', 'calcite-boot', 'calcite', 'probe', 'boot', 'HookBridge.class.bin');
+  mkdirSync(dirname(hookBridgeRes), { recursive: true });
+  renameSync(hookBridgeClass, hookBridgeRes);
+  rmSync(join(out, 'calcite', 'probe', 'boot'), { recursive: true, force: true });
   const manifest = join(root, 'probe', 'build', 'MANIFEST.MF');
   writeFileSync(
     manifest,
@@ -46,6 +53,7 @@ function main() {
       'Manifest-Version: 1.0',
       'Premain-Class: calcite.probe.Probe',
       'Agent-Class: calcite.probe.Probe',
+      'Can-Retransform-Classes: true',
       'Implementation-Title: calcite-probe',
       '',
     ].join('\n'),

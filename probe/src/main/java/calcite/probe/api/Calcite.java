@@ -40,4 +40,28 @@ public interface Calcite {
 
     /** Writes a line to the game log, prefixed with the extension id. */
     void log(String message);
+
+    /**
+     * Registers a callback invoked on the render thread after each frame is rendered (right before swapBuffers).
+     * Close the returned handle to unregister.
+     */
+    default AutoCloseable onFrame(FrameHook hook) {
+        throw new UnsupportedOperationException("Render loop hooks are not available");
+    }
+
+    /**
+     * Registers a callback invoked on the render thread at the beginning of each render tick.
+     * Close the returned handle to unregister.
+     */
+    default AutoCloseable onFrameStart(FrameHook hook) {
+        throw new UnsupportedOperationException("Render loop hooks are not available");
+    }
+
+    /**
+     * Registers a client clock override (e.g. fixed-timestep capture). Only affects the render thread; server and
+     * network threads keep the real clock. Close the returned handle to restore the previous/real clock.
+     */
+    default AutoCloseable hookClock(ClockHook hook) {
+        throw new UnsupportedOperationException("Clock hooks are not available");
+    }
 }
