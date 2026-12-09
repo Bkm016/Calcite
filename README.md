@@ -41,7 +41,9 @@ Calcite 用于以编程方式驱动**真实的 Minecraft Java 版客户端**。�
 - **支持所有版本**：可启动 Mojang 发布的任意版本，包括正式版与快照；1.14.4 及以上版本支持全部探针功能。
 - **跨平台**：Linux、Windows、macOS。
 - **账号**：支持离线账号，也支持微软正版账号。正版账号使用设备码登录，凭据持久保存并自动刷新。
-- **无显卡环境截图**：在 Linux 服务器上通过 Xvfb 与 Mesa 软件渲染完成截图。
+- **无头渲染与 GPU 加速**：在无物理显示器的 Linux 服务器上支持 Xvfb + Mesa 软件渲染，以及基于 `/dev/dri` render node + VirtualGL EGL 后端的跨厂商 GPU 硬件加速（NVIDIA / AMD / Intel 独显与集显均适用，并提供 NVIDIA 无头 Xorg 备选）。
+- **跨平台帧缓冲录像与双时钟**：支持进程内 OpenGL 异步 PBO `glReadPixels` 直采（macOS 优先 `h264_videotoolbox` / `hevc_videotoolbox` 硬件编码，自动适配 Retina 缩放与自定义输出分辨率），与 Linux `x11grab` 并存；提供**实时**（`realtime`）与**固定时间步**（`fixed`，按 `1/fps` 秒逐帧推进客户端时钟，无重复帧、不依赖 `/tick`、联机可用）两种录制时钟。
+- **macOS 人机协作模式**：在 macOS 上默认以可见窗口运行，键鼠归用户操作，探针命令、截图与录像不抢焦点、不改鼠标捕获状态；同时提供 `--background` 无人值守后台模式。
 - **模组加载器**：一行参数安装 Fabric、Forge 或 NeoForge，并从本地文件、URL 或 Modrinth 加载模组（自动补全前置依赖），探针功能在模组环境中同样可用。
 - **玩家操作**：转向、移动、A* 寻路（绕墙、跳台阶、安全下落）、攻击、使用物品与方块、挖掘、切换快捷栏、丢弃物品，以及打开箱子等容器并点击槽位。操作走原版客户端逻辑，与真实玩家输入等价。
 - **合成与熔炉**：按配方书合成物品（2×2 用背包合成格，3×3 自动打开附近的工作台），在容器与背包之间按物品搬运，可直接给熔炉装原料和燃料。
@@ -60,12 +62,24 @@ Calcite 用于以编程方式驱动**真实的 Minecraft Java 版客户端**。�
 | Node.js | 20.18.1 或更高版本 |
 | Java | 无需预装；缺少时自动下载（游戏所需版本，以及 HeadlessMC 所需的 Java 25） |
 | 磁盘 | 每个游戏版本约 0.5–1 GB，资源文件在各版本间共享 |
-| Linux 截图 | `xvfb`、`libgl1-mesa-dri`；Minecraft 26.x 另需 `libegl1`、`libegl-mesa0` |
+| Linux 截图（软件渲染） | `xvfb`、`libgl1-mesa-dri`；Minecraft 26.x 另需 `libegl1`、`libegl-mesa0` |
+| Linux GPU 加速（可选） | 上述依赖 + `VirtualGL 3.1.5+`（`vglrun`）+ 对应显卡的 EGL 驱动，用户需对 `/dev/dri/renderD*` 有读写权限（`render`/`video` 组） |
+| 视频录制（可选） | `ffmpeg`（macOS 上优先使用 VideoToolbox 硬件编码，推荐 `brew install ffmpeg`） |
+| X11 键鼠注入（仅 Linux 可选） | `xdotool`（仅用于 `focus_window` / `mouse_*` / `key_press`；macOS / Windows 暂不支持，直接人工操作窗口） |
 
-Debian / Ubuntu 安装截图依赖：
+Debian / Ubuntu 安装基础显示依赖：
 
 ```bash
 sudo apt install xvfb libgl1-mesa-dri libegl1 libegl-mesa0
+```
+
+如需在无物理显示器的 Linux 机器上启用 GPU 硬件加速，另需安装 VirtualGL 3.1.5+（推荐，修复了 Minecraft 在 EGL 后端下的 `glBlitNamedFramebuffer` 问题）并赋予设备访问权限：
+
+```bash
+# 从 https://github.com/VirtualGL/virtualgl/releases 下载对应架构的 .deb 包
+sudo apt install ./virtualgl_3.1.5_amd64.deb
+sudo /opt/VirtualGL/bin/vglserver_config   # 选择 EGL 后端配置
+sudo usermod -aG render,video "$USER"      # 重新登录后生效；Docker 中传入 --device /dev/dri
 ```
 
 ## 安装
@@ -75,7 +89,7 @@ npm install -g @bkm016/calcite
 calcite doctor
 ```
 
-`calcite doctor` 用于检查 Node.js、Java、显示环境、EGL、已保存账号以及 Mojang 服务的连通性。
+`calcite doctor` 用于检查 Node.js、Java、显示环境、GPU 设备与权限、VirtualGL、EGL、已保存账号以及 Mojang 服务的连通性。
 
 ## 命令行
 
@@ -98,8 +112,8 @@ calcite launch play.example.com -V 1.21.11 -n Bot1
 | `:ents [半径]` | 列出附近实体，默认半径 32 |
 | `:shot [文件]` | 截图并保存为 PNG |
 | `:render on\|off` | 开启或关闭持续渲染 |
-| `:record start [文件] [fps] [crf]` / `stop` / `status` / `clip <秒> [文件] [fps]` / `run <分镜.json> [文件] [fps]` | 录制游戏窗口视频或执行 JSON 分镜脚本（MP4，Linux X11/Xvfb + ffmpeg） |
-| `:focus` / `:mouse <x> <y> [秒]` / `:mclick [x y] [键]` / `:key <键> [次数]` | 聚焦窗口、移动/点击 X11 鼠标、发送按键（用于 Dialog 等非容器界面，需 xdotool） |
+| `:record start [文件] [fps] [crf] [k=v...]` / `stop` / `status` / `clip <秒> [文件] [fps] [k=v...]` / `run <分镜.json> [文件] [fps] [k=v...]` | 录制 MP4 视频或执行 JSON 分镜；支持 `backend=auto\|framebuffer\|x11grab`、`clock=realtime\|fixed`、`codec=...`、`width=`、`height=`、`scale=native\|logical\|<倍率>` |
+| `:focus` / `:mouse <x> <y> [秒]` / `:mclick [x y] [键]` / `:key <键> [次数]` | 聚焦窗口、移动/点击 X11 鼠标、发送按键（仅 Linux X11 + `xdotool`；macOS / Windows 返回 `unsupported_platform`） |
 | `:pan <dyaw> <dpitch> [秒]` | 平滑缓动旋转镜头 |
 | `:respawn` | 死亡后重生 |
 | `:look <yaw> <pitch>` / `:lookat <x> <y> <z>` | 设置视角 / 看向坐标 |
@@ -146,7 +160,9 @@ calcite launch play.example.com -V 1.21.11 -n Bot1
 | `-V, --mc-version <version>` | `release` | 版本号，也可使用 `release` 或 `snapshot` |
 | `-u, --username <name>` | 实例名 | 离线用户名 |
 | `-m, --microsoft [account]` | — | 使用已保存的微软账号（省略名称时使用主账号） |
-| `-r, --render <mode>` | `on-demand` | 渲染模式：`on-demand`、`always`、`off` |
+| `-r, --render <mode>` | macOS 交互模式 `always`，其余 `on-demand` | 渲染模式：`on-demand`、`always`、`off` |
+| `--background` | `false` | 无人值守后台模式（隐藏 GLFW 窗口，macOS 额外禁用 Dock 图标并按需渲染） |
+| `--gpu <mode>` | `auto` | Linux GPU 加速：`auto`（自动探测，不可用或启动期失败时提示并回退软件渲染）、`off`（强制软件渲染）、指定设备（如 `/dev/dri/renderD128`、`/dev/dri/card0`、`egl0`、`0`、`nvidia`、`amd`、`intel`）或无头 Xorg 备选（`xorg`、`xorg:<设备>`、`xorg::<DISPLAY>`，需微软账号） |
 | `-l, --loader <loader>` | — | 模组加载器：`fabric`、`forge`、`neoforge`，可加 `@<版本>`，见[模组](#模组) |
 | `--mod <spec>` | — | 加载模组，可重复；需同时指定加载器 |
 | `--ext <jar>` | — | 加载探针扩展（本地 jar 或 URL），可重复；游戏事件与扩展事件输出到标准错误 |
@@ -195,13 +211,13 @@ Claude Code 也可以通过命令添加：
 claude mcp add calcite -- npx -y @bkm016/calcite mcp
 ```
 
-`calcite mcp` 支持 `-r, --render <mode>`、`--memory <size>` 和 `--ext <jar>`（可重复），用于设置新客户端的默认值。
+`calcite mcp` 支持 `-r, --render <mode>`、`--background`、`--gpu <mode>`、`--memory <size>` 和 `--ext <jar>`（可重复），用于设置新客户端的默认值。
 
 ### 工具列表
 
 | 工具 | 说明 |
 | --- | --- |
-| `launch_client` | 启动客户端，可指定服务器、版本、离线用户名或微软账号、渲染模式、模组加载器与模组 |
+| `launch_client` | 启动客户端，可指定服务器/单人世界、版本、离线用户名或微软账号、渲染模式、后台模式（`background`）、Linux GPU 加速选项、模组加载器与模组 |
 | `stop_client` | 停止客户端 |
 | `list_clients` | 列出当前管理的客户端 |
 | `get_state` | 获取生命周期阶段与游戏状态（界面、坐标、朝向、速度、是否着地、生命值、维度、帧率、断开原因） |
@@ -215,11 +231,11 @@ claude mcp add calcite -- npx -y @bkm016/calcite mcp
 | `get_chat` | 获取聊天记录 |
 | `get_logs` | 获取游戏日志与 Calcite 日志，用于排查崩溃 |
 | `set_render` | 开启或关闭持续渲染 |
-| `start_recording` | 开始录制游戏窗口 MP4 视频（Linux X11/Xvfb + ffmpeg），自动开启渲染 |
-| `stop_recording` | 停止当前视频录制并收尾 MP4，返回路径、分辨率、帧数与时长 |
-| `record_clip` | 录制指定秒数的游戏窗口 MP4 片段并返回元数据 |
-| `record_storyboard` | 执行声明式 JSON 分镜脚本（`setup → 录屏 → steps → 停录 → teardown`） |
-| `focus_window` / `mouse_move` / `mouse_click` / `key_press` | 聚焦游戏窗口、平滑移动/点击 X11 鼠标、发送按键（适用于自定义 Dialog/按钮界面，需 xdotool） |
+| `start_recording` | 开始录制 MP4 视频（跨平台 `framebuffer` 或 Linux `x11grab`；支持 `backend`、`clock`、`codec`、`width`、`height`、`scale`） |
+| `stop_recording` | 停止当前视频录制并收尾 MP4，返回路径、后端、时钟、编码器、分辨率、帧数、丢帧数与时长 |
+| `record_clip` | 录制指定秒数的 MP4 片段（`clock: "fixed"` 时严格按 `Math.round(seconds * fps)` 帧导出） |
+| `record_storyboard` | 执行声明式 JSON 分镜脚本（`setup → 录屏 → steps → 停录 → teardown`），支持 `backend` 与 `clock`（`fixed` 下按精确帧数推进等待） |
+| `focus_window` / `mouse_move` / `mouse_click` / `key_press` | 聚焦游戏窗口、平滑移动/点击 X11 鼠标、发送按键（仅 Linux X11 + `xdotool`；macOS / Windows 暂不支持） |
 | `pan_look` | 平滑缓动旋转玩家镜头（绝对或相对角度） |
 | `respawn` | 死亡后重生 |
 | `look` | 设置视角，或看向指定坐标 |
@@ -289,7 +305,9 @@ await bot.stop();
 | `server` | `host[:port]`；与 `world` 都省略时停留在标题界面 |
 | `world` | 单人世界：存档名，或 `{ name, create?, gameMode?, seed? }`；存档不存在时默认新建（允许作弊），`stop()` 时先存档 |
 | `account` | `{ type: 'offline', username }` 或 `{ type: 'microsoft', name? }` |
-| `render` | `on-demand`（默认）、`always`、`off` |
+| `render` | `on-demand`、`always`、`off`；macOS 非后台模式默认 `always`，其余默认 `on-demand` |
+| `background` | 无人值守后台模式（默认 `false`）；设为 `true` 时隐藏游戏窗口（`GLFW_VISIBLE=false`），macOS 下附加 `-Dapple.awt.UIElement=true` 并回落按需渲染 |
+| `gpu` | Linux GPU 加速：`auto`（默认）、`off`、指定设备（`/dev/dri/renderD128`、`egl0`、`0`、`nvidia`、`amd`、`intel`）或无头 Xorg 备选（`xorg`、`xorg::1`）；在 Windows / macOS 上忽略 |
 | `loader` | 模组加载器：`fabric`、`forge`、`neoforge`，可加 `@<版本>` |
 | `mods` | 模组列表：本地 jar 或目录、http(s) URL、`modrinth:<项目>[@<版本>]` |
 | `extensions` | 探针扩展 jar：本地路径或 http(s) URL |
@@ -307,13 +325,13 @@ await bot.stop();
 | --- | --- |
 | `start()` / `stop()` | 启动（进入服务器或单人世界后返回）/ 停止 |
 | `prepare()` | 仅下载与校验依赖 |
-| `status()` | 生命周期阶段、最近错误、玩家信息 |
+| `status()` | 生命周期阶段、GPU 渲染后端与实际 `GL_RENDERER` / `GL_VENDOR`、最近错误、玩家信息 |
 | `state()` | 游戏状态 |
 | `entities(query)` | 实体列表，`query` 支持 `radius`、`type`、`name`、`uuid`、`limit` |
 | `chat(text)` / `command(cmd)` | 发送聊天 / 执行指令 |
 | `screenshot({ keep })` | 返回 `{ png, path? }` |
-| `startRecording(opts)` / `stopRecording()` / `recording()` / `recordClip(ms, opts)` / `runStoryboard(sb, opts)` | 录制游戏窗口 MP4 或执行声明式 JSON 分镜（Linux X11/Xvfb + ffmpeg），退出时自动收尾 |
-| `focusWindow()` / `mouseMove(x, y, opts)` / `mouseClick(opts)` / `keyPress(key, opts)` / `panLook(opts)` | 窗口聚焦、X11 键鼠交互（需 xdotool）与平滑运镜 |
+| `startRecording(opts)` / `stopRecording()` / `recording()` / `recordClip(ms, opts)` / `runStoryboard(sb, opts)` | 录制 MP4 视频或执行声明式 JSON 分镜（支持 `backend`、`clock`、`codec`、`width`、`height`、`scale`），退出时自动收尾 |
+| `focusWindow()` / `mouseMove(x, y, opts)` / `mouseClick(opts)` / `keyPress(key, opts)` / `panLook(opts)` | 窗口聚焦与 X11 键鼠注入（仅 Linux X11 + `xdotool`），以及跨平台平滑运镜 `panLook` |
 | `waitFor(cond, timeoutMs)` | 等待聊天、实体、方块（`{ block: { x, y, z, id } }`，服务端 `setblock` 之后客户端要稍后才看到）、阶段条件或扩展事件（`{ event: '正则' }`） |
 | `setRender(enabled)` / `respawn()` | 切换持续渲染 / 重生 |
 | `chatSince(seq)` / `logsSince(opts)` | 读取聊天与日志缓冲 |
@@ -412,11 +430,17 @@ await server.stop();
 | 平台 | 离线账号 | 微软账号 |
 | --- | --- | --- |
 | Linux | 全部功能（在 Xvfb 中渲染） | 全部功能 |
-| Windows / macOS | 无渲染运行，不支持截图，其余功能正常 | 全部功能 |
+| macOS / Windows | 无渲染运行，不支持截图与录像，其余功能正常 | 全部功能（含截图与 `framebuffer` 录像） |
 
-HeadlessMC 仅在检测到 Xvfb 时允许离线账号渲染，否则强制以无渲染方式运行。这是上游策略，Calcite 遵循该策略。如需在 Windows 或 macOS 上截图，请使用正版账号。
+HeadlessMC 仅在检测到 Xvfb 时允许离线账号渲染，否则强制以无渲染方式运行。这是上游刻意设定的规则，Calcite 严格遵循且不绕过。**在 macOS（及 Windows）上进行带画面的截图、录像或模组调试，请统一使用微软正版账号**（先执行一次 `calcite login` 通过设备码完成登录，再用 `--microsoft` 启动）。
 
 离线账号只能进入 `online-mode=false` 的服务器。
+
+### macOS 默认交互模式与后台模式
+
+- **默认模式（人机协作）**：窗口可见，自动附加 `-XstartOnFirstThread`，启动窗口不抢焦点（`GLFW_FOCUSED=false`、`GLFW_FOCUS_ON_SHOW=false`、`GLFW_AUTO_ICONIFY=false`），默认 `render: 'always'` 且帧率上限为 `120`。键鼠完全归用户操作，探针的截图、录像与命令不会抢焦点、不会改变鼠标捕获状态。
+- **无人值守后台模式（`--background` / `background: true`）**：通过 GLFW 窗口提示隐藏窗口（`GLFW_VISIBLE=false`），同时附加 `-Dapple.awt.UIElement=true` 避免弹出 Dock 图标，默认 `render: 'on-demand'`、`maxFps: 30`，依然支持截图与 `framebuffer` 录像。
+- **键鼠注入说明**：`focus_window`、`mouse_move`、`mouse_click`、`key_press` 依赖 Linux X11 `xdotool`，在 macOS / Windows 上明确返回 `unsupported_platform`（macOS 上由用户直接操作窗口，游戏内 `pan_look` 及所有探针玩家操作均跨平台可用）。
 
 从 0.1.x 升级：Calcite 现使用 HeadlessMC 3，其凭据格式与 HeadlessMC 2 不兼容，已保存的微软账号需要重新执行一次 `calcite login`。
 
@@ -424,9 +448,79 @@ HeadlessMC 仅在检测到 Xvfb 时允许离线账号渲染，否则强制以无
 
 | 模式 | 说明 |
 | --- | --- |
-| `on-demand`（默认） | 平时不渲染画面，截图时临时渲染。兼顾资源占用与截图能力 |
-| `always` | 持续渲染，适合在本地桌面观察 |
-| `off` | 以无渲染器方式运行（替换 LWJGL），资源占用最低，不支持截图 |
+| `on-demand` | 平时不渲染画面，截图或录屏时临时渲染，兼顾资源占用与截图能力（Linux / Windows 及 `--background` 后台模式默认） |
+| `always` | 持续渲染，适合在本地桌面观察或高频录屏（macOS 交互模式默认） |
+| `off` | 以无渲染器方式运行（替换 LWJGL），资源占用最低，不支持截图与录屏 |
+
+### Linux 无头 GPU 加速
+
+在没有物理显示器的 Linux 主机或云 GPU 机器上，Calcite 默认通过 `--gpu auto` 自动启用真实 GPU 渲染，探测不到可用 GPU 或缺少依赖时明确输出原因并回退到 Mesa `llvmpipe` 软件渲染：
+
+| 方案 | 定位 | 原理与取舍 |
+| --- | --- | --- |
+| **Xvfb + VirtualGL (EGL 后端)** | **默认主力** | Xvfb 提供轻量 2D X11 会话，VirtualGL 3.0+（推荐 3.1.5+）将 OpenGL/GLX 调用通过 EGL 后端转发到真卡（自动将 `/dev/dri/renderD*` 映射到 VirtualGL 对应的 `eglN` / `/dev/dri/cardN`）。**跨 NVIDIA / AMD / Intel 独显与集显通用、免 root、免 `xorg.conf`、完全兼容 HeadlessMC 离线账号**；`x11grab`、`xdotool`、截图与进程内帧缓冲直采均可无缝工作。为防止 Minecraft 26.2+ 通过原生 Vulkan 绕过 VirtualGL 或 `--gpu off`，虚拟屏下会自动隔离 Vulkan ICD。 |
+| **NVIDIA 无头 Xorg** | **显式备选** | 通过 `--gpu xorg`（自动生成含 `AllowEmptyInitialConfiguration` 与 `UseDisplayDevice "None"` 的临时配置）或 `--gpu xorg::<DISPLAY>` 复用已有无头 Xorg。省去 VirtualGL 回写拷贝，但强绑定 NVIDIA 驱动、自启常需 root/Xwrapper 权限；且因无 `Xvfb` 进程，HeadlessMC 不允许离线账号渲染（需搭配 `--microsoft` 正版账号，离线账号请求 `--gpu xorg` 会直接报错提示）。 |
+| **Xvfb + Mesa `llvmpipe`** | **回退 / `--gpu off`** | 纯软件渲染，零显卡依赖，高分辨率下截图与录屏较慢。 |
+
+常见用法：
+
+```bash
+calcite launch -w Test --gpu auto                    # 自动探测硬件 GPU（多卡时优先独显），不可用时提示并回退软件渲染
+calcite launch -w Test --gpu /dev/dri/renderD128     # 显式指定 DRI 渲染节点（缺依赖或无权限时直接报错）
+calcite launch -w Test --gpu nvidia                  # 按厂商选择（支持 nvidia / amd / intel 或序号 0 / 1 / egl0）
+calcite launch -w Test --gpu xorg::1                 # 备选：直连已运行的 NVIDIA 无头 Xorg :1
+calcite launch -w Test --gpu off                     # 强制禁用 GPU，走 Mesa llvmpipe 软件渲染
+```
+
+客户端启动并连接探针后，Calcite 会从游戏渲染线程读取实际生效的 `GL_RENDERER`、`GL_VENDOR` 与 `GL_VERSION`，并在 `status().gpu`（以及 `get_state` / `list_clients` 返回结果和启动日志）中报告；若显式指定了硬件 GPU 但实际落入 `llvmpipe` 等软件渲染器，会以 `gpu_unavailable` 失败并给出排查指引。
+
+### 视频录制
+
+Calcite 提供两种录制后端和两种录制时钟，均可在 Node.js API、REPL（`:record`）和 MCP（`start_recording` / `record_clip` / `record_storyboard`）中指定。
+
+#### 录制后端（`backend`）
+
+| 后端 | 支持平台 | 工作方式 |
+| --- | --- | --- |
+| `framebuffer` | macOS / Linux / Windows | 探针在渲染线程每帧使用 OpenGL 三重 PBO 异步 `glReadPixels` 读取主帧缓冲（大幅降低 GPU 管线停顿），经本地 `127.0.0.1` TCP rawvideo 流式交给 `ffmpeg` 编码为 MP4。支持通过 GPU `glBlitFramebuffer` 实时缩放与应对录屏途中的窗口缩放，并自动处理 macOS Retina 像素倍率。macOS 上默认优先 `h264_videotoolbox`（超过 4096×2304 或指定 `hevc` 时使用 `hevc_videotoolbox`），其余平台使用 `libx264` / `libx265`。支持 Minecraft 1.16–1.21.11（旧版 1.14–1.15 或 26.x 若钩子未挂载将明确返回 `unsupported`）。 |
+| `x11grab` | 仅 Linux（X11 / Xvfb） | `ffmpeg` 直接采集 X11 显示区域（可含鼠标指针）。仅支持 `realtime` 时钟。 |
+| `auto`（默认） | 全部平台 | Linux + `realtime` 保持默认使用 `x11grab`；其余情况（macOS、Windows、或 `clock: 'fixed'`）自动选择 `framebuffer`。 |
+
+常用分辨率与编码选项（`framebuffer` 后端）：
+
+- `scale`：`'native'`（默认，采集完整物理像素，含 Retina 2×）、`'logical'`（按逻辑窗口像素输出）或自定义缩放倍率（如 `0.5`）。
+- `width` / `height`：显式指定输出分辨率（自动向下取偶数以兼容 `yuv420p`；可只填一项按宽高比推算）。
+- `codec`：`'auto'`（默认）、`'h264'`、`'hevc'`，或显式编码器名（`'h264_videotoolbox'`、`'hevc_videotoolbox'`、`'libx264'`、`'libx265'`）。
+
+#### 录制时钟（`clock`）
+
+| 时钟 | 适用场景 | 行为说明 |
+| --- | --- | --- |
+| `realtime`（默认） | 人在玩的同时录屏、实时演示 | 按真实墙钟采样到目标帧率；编码跟不上时自动丢帧，不阻塞渲染线程、不影响玩家操作手感。 |
+| `fixed` | 高画质导出、A/B 逐帧对比、确定性回放 | 参考 ReplayMod / Flashback 导出思路，仅在渲染线程接管客户端时钟（`DeltaTracker` / `Timer`、`Util.getNanos()`、`Blaze3D.getTime()`），每渲染一帧游戏时间严格前进 `1/fps` 秒，锁定客户端动画、镜头插值、粒子与着色器时间。**不依赖 `/tick`，联机服务器可用且不影响服务端线程**；编码背压时等待而非静默丢帧，超时则明确失败；`recordClip` 严格导出精确 `Math.round(seconds * fps)` 帧（`runStoryboard` 中每步 `wait` 按精确帧数推进，但跨进程步骤切换间仍会有少量额外帧）；录完自动平滑恢复正常时钟。 |
+
+示例：
+
+```bash
+# REPL：macOS 上实时 60fps 录屏（自动使用 framebuffer + h264_videotoolbox）
+:record start ./live.mp4 60
+
+# REPL：录制 3 秒 60fps 固定时间步片段（严格 180 帧，逻辑分辨率输出）
+:record clip 3 ./fixed.mp4 backend=framebuffer clock=fixed fps=60 scale=logical
+```
+
+```js
+// Node.js API：固定时间步导出 3 秒 60fps 视频（1280x720 HEVC 硬件编码）
+const result = await bot.recordClip(3000, {
+  output: './fixed.mp4',
+  fps: 60,
+  backend: 'framebuffer',
+  clock: 'fixed',
+  codec: 'hevc',
+  width: 1280,
+  height: 720,
+});
+```
 
 ## 模组
 
@@ -527,6 +621,9 @@ public final class MyExtension implements CalciteExtension {
 | `ref()` | 反射工具，按 Mojang 官方名称访问类、字段与方法（`cls`、`get`、`call`、`method` 等），自动转换为运行时的 intermediary / SRG 名称 |
 | `minecraft()` / `minecraftVersion()` / `headless()` | `Minecraft` 实例 / 版本号 / 是否以无渲染方式运行 |
 | `call(op, args)` | 调用探针内置操作，例如 `state`、`entities`、`chat` |
+| `onFrame(hook)` | 注册帧尾回调（在 `Window.updateDisplay` 缓冲交换前、渲染线程触发），接收 `FrameContext`（帧序号、帧缓冲与窗口尺寸、时间戳与虚拟时钟状态），返回 `AutoCloseable` 用于取消注册 |
+| `onFrameStart(hook)` | 注册帧首回调（在每帧 `Minecraft.runTick` 开始时、渲染线程触发），返回 `AutoCloseable` |
+| `hookClock(hook)` | 注册客户端虚拟时钟钩子（`ClockHook.deltaSeconds(realTimeMs, advanceGameTime)`），每帧返回期望推进的秒数（返回 `<= 0` 表示不覆盖）；与内置 `fixed` 录制时钟共用底层钩子，返回 `AutoCloseable` 恢复正常时钟 |
 | `log(message)` | 写入游戏日志 |
 
 处理器抛出 `CalciteException(code, message)` 时，调用方收到对应的错误码；其他异常的错误码为 `error`。扩展的类加载器可以看到游戏（含模组）的全部类，但为了兼容所有加载器与版本，推荐通过 `ref()` 以官方名称反射访问。
@@ -594,8 +691,9 @@ static void registerCalcite() {
 | `server_unreachable` | 服务器端口不可达。请检查地址、端口与防火墙 |
 | `start_timeout` | 未在规定时间内进入游戏。可用 `get_logs` 或 `logsSince()` 查看游戏日志 |
 | `crashed` | 游戏进程退出。错误信息中附有日志末尾内容 |
-| `renderer_unavailable` | 无法创建任何图形后端。Linux 无显卡环境请安装 `libegl1 libegl-mesa0`（或 `mesa-vulkan-drivers`），也可改用 `render: 'off'` |
-| `headless` | 当前客户端以无渲染方式运行，无法截图。参见[平台与账号](#平台与账号) |
+| `renderer_unavailable` | 无法创建任何图形后端。Linux 无显卡环境请安装 `libegl1 libegl-mesa0`（或 `mesa-vulkan-drivers`），GPU 模式下检查 `calcite doctor`、VirtualGL 3.1.5+ 与显卡 EGL 驱动，也可改用 `--gpu off` 或 `render: 'off'` |
+| `gpu_unavailable` / `bad_gpu` / `missing_dependency` | 显式指定的 GPU 设备不存在、无 `/dev/dri/renderD*` 读写权限（`usermod -aG render,video`）、缺少 VirtualGL / 显卡 EGL 驱动 / `ffmpeg` / `xdotool`，或 `--gpu` 参数格式无效；报错信息会给出具体缺失项与安装指引 |
+| `headless` | 当前客户端以无渲染方式运行，无法截图与录像。参见[平台与账号](#平台与账号) |
 | `not_logged_in` / `unknown_account` | 未登录微软账号或账号名不存在。请先执行 `calcite login` |
 | `instance_busy` | 同名实例已在其他进程中运行 |
 | `unsupported_version` | 版本不存在或不受支持 |
@@ -613,7 +711,8 @@ static void registerCalcite() {
 1. Calcite 解析 Mojang 版本清单，下载客户端、库与资源文件，并逐一校验哈希。资源文件在首次成功启动时完整校验一次，之后的启动不再逐个计算哈希。
 2. 使用 [HeadlessMC](https://github.com/headlesshq/headlessmc) 3 启动游戏。每个实例拥有独立的游戏目录、HeadlessMC 配置和启动参数，并发启动互不干扰。
 3. 向游戏注入一个轻量 Java Agent（探针）。探针借助 Mojang 官方映射表（模组环境下转换为 intermediary 或 SRG 名称）定位游戏内部类，并通过本地 TCP 连接与 Calcite 交换 JSON 消息。
-4. 在 Linux 无显示环境中，Calcite 启动共享的 Xvfb，并配置 Mesa 软件渲染。Minecraft 26.x 的渲染器改用 EGL。
+4. 在 Linux 无显示环境中，Calcite 启动共享的 Xvfb，并在检测到可用 GPU 与 VirtualGL 时通过 EGL 后端（`/dev/dri/renderD*`）进行硬件加速渲染；无 GPU 或禁用时使用 Mesa `llvmpipe` 软件渲染（Minecraft 26.x 软件模式下改用 SDL EGL 路径）。同时保留 NVIDIA 无头 Xorg 作为显式备选。
+5. 探针在加载阶段使用内置零依赖字节码插桩器为 `Minecraft.runTick`、`Window.updateDisplay`、`DeltaTracker`/`Timer`、`Util.getNanos`、`Blaze3D.getTime` 与 `GLFW.nglfwCreateWindow` 注入轻量钩子，在零外部依赖的前提下实现渲染帧回调、固定时间步客户端时钟、无焦点干扰窗口控制与三重 PBO 帧缓冲直采，并向扩展 jar 开放 `onFrame` / `onFrameStart` / `hookClock` API。
 
 ## 许可
 
