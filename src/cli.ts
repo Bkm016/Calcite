@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { Command, InvalidArgumentError, Option } from 'commander';
 import { listAccounts, removeAccount, startLogin } from './accounts.js';
-import { Client, defaultUsername, installVersion, type Account, type GameEvent, type RenderMode } from './client.js';
+import { Client, defaultUsername, installVersion, type Account, type GameEvent, type GpuMode, type RenderMode } from './client.js';
 import { hasSharedLib, which } from './display.js';
+import { createSystemGpuProbe, inspectLinuxGpuEnvironment } from './gpu.js';
 import { findJavaInstalls } from './java.js';
 import { setLogLevel } from './log.js';
 import { getManifest } from './mojang.js';
@@ -41,6 +42,7 @@ interface LaunchOptions {
   username?: string;
   microsoft?: string | true;
   render: RenderMode;
+  gpu: GpuMode;
   java?: string;
   javaDownload: boolean;
   memory: string;
@@ -71,6 +73,11 @@ program
   .option('-u, --username <name>', 'offline username (default: the client name)')
   .option('-m, --microsoft [account]', 'use a stored Microsoft account (primary one, or by name)')
   .addOption(new Option('-r, --render <mode>', 'renderer mode').choices(['on-demand', 'always', 'off']).default('on-demand'))
+  .option(
+    '--gpu <mode>',
+    'Linux GPU rendering: auto, off, /dev/dri/renderD*, egl[N], index, vendor (nvidia|amd|intel), or xorg[:<target>]',
+    'auto',
+  )
   .option('--java <path>', 'java executable to use')
   .option('--no-java-download', 'never download a Java runtime')
   .option('--memory <size>', 'max heap, e.g. 2G', '2G')
@@ -89,6 +96,7 @@ program
       world: o.world ? { name: o.world, gameMode: o.gameMode, seed: o.seed } : undefined,
       account,
       render: o.render,
+      gpu: o.gpu,
       javaPath: o.java,
       allowJavaDownload: o.javaDownload,
       memory: o.memory,
@@ -107,7 +115,14 @@ program
     process.once('SIGINT', () => void stop(130));
     process.once('SIGTERM', () => void stop(143));
     try {
-      await client.start();
+      const status = await client.start();
+      if (status.gpu) {
+        const g = status.gpu;
+        const dev = g.device ? ` (${g.device})` : '';
+        const gl = g.renderer || g.vendor ? ` — GL_RENDERER="${g.renderer ?? '?'}" GL_VENDOR="${g.vendor ?? '?'}"` : '';
+        const fb = g.fallbackReason ? ` — ${g.fallbackReason}` : '';
+        process.stderr.write(`[gpu] ${g.backend}${dev}${gl}${fb}\n`);
+      }
     } catch (err) {
       process.stderr.write(
         client
@@ -211,9 +226,41 @@ program
     if (process.platform === 'linux') {
       const xvfb = which('Xvfb');
       out(`xvfb:  ${xvfb ?? 'missing — needed for screenshots without a display (apt install xvfb libgl1-mesa-dri libegl1 libegl-mesa0)'}`);
+      const gpuDiag = inspectLinuxGpuEnvironment(createSystemGpuProbe({ which, hasSharedLib }));
       out(
-        `egl:   ${hasSharedLib('libEGL.so.1') ? 'ok' : 'missing — Minecraft 26.x needs it to render on Xvfb (apt install libegl1 libegl-mesa0)'}`,
+        `egl:   ${gpuDiag.hasLibEgl ? `ok (ICD: ${gpuDiag.eglVendors.join(', ') || 'none found'})` : 'missing — needed for GPU EGL and Minecraft 26.x on Xvfb (apt install libegl1 libegl-mesa0)'}`,
       );
+      out(
+        `virtualgl: ${gpuDiag.vglrun ? `${gpuDiag.vglrun}${gpuDiag.vglVersion ? ` (v${gpuDiag.vglVersion})` : ''}` : 'missing — install VirtualGL 3.1.5+ for hardware GPU acceleration on Xvfb'}`,
+      );
+      if (gpuDiag.vglVersionWarning) out(`  warn: ${gpuDiag.vglVersionWarning}`);
+      if (gpuDiag.vglEglDevices) {
+        out(`  eglinfo: ${gpuDiag.vglEglDevices.map((e) => `${e.id}=${e.driPath ?? 'software'}`).join(', ') || 'none'}`);
+      }
+      out(`xorg:  ${gpuDiag.xorg ?? 'missing (optional NVIDIA headless Xorg fallback)'}`);
+      out(`gpu devices: ${gpuDiag.devices.length ? '' : 'none found under /dev/dri'}`);
+      for (const d of gpuDiag.devices) {
+        const flags = [
+          d.cardNode ? `card=${d.cardNode.split('/').at(-1)}` : undefined,
+          d.vendor,
+          d.driver ? `driver=${d.driver}` : undefined,
+          d.pciSlot ? `pci=${d.pciSlot}` : undefined,
+          d.software ? 'software' : d.metadataUnknown ? 'unknown' : d.discrete ? 'discrete' : 'integrated',
+          d.accessible ? 'rw' : 'NO RW ACCESS (usermod -aG render,video $USER)',
+        ]
+          .filter(Boolean)
+          .join(', ');
+        out(`  ${d.renderNode}  ${flags}`);
+      }
+      if (gpuDiag.autoPlan.backend === 'virtualgl') {
+        const via =
+          gpuDiag.autoPlan.vglDisplay && gpuDiag.autoPlan.vglDisplay !== gpuDiag.autoPlan.device
+            ? ` via ${gpuDiag.autoPlan.vglDisplay}`
+            : '';
+        out(`gpu (auto): virtualgl on ${gpuDiag.autoPlan.device ?? 'egl'}${via}`);
+      } else {
+        out(`gpu (auto): ${gpuDiag.autoPlan.backend}${gpuDiag.autoPlan.fallbackReason ? ` — ${gpuDiag.autoPlan.fallbackReason}` : ''}`);
+      }
       out(`display: ${process.env.DISPLAY ?? 'none (a virtual one will be started)'}`);
     }
     try {
@@ -234,11 +281,14 @@ program
   .command('mcp')
   .description('Run the MCP server on stdio')
   .addOption(new Option('-r, --render <mode>', 'default renderer mode').choices(['on-demand', 'always', 'off']))
+  .option('--gpu <mode>', 'default Linux GPU rendering mode (auto, off, or device)')
   .option('--memory <size>', 'default max heap')
   .option('--ext <jar>', 'probe extension jar or URL loaded into every client (repeatable)', collect, [])
-  .action(async (o: { render?: RenderMode; memory?: string; ext: string[] }) => {
+  .action(async (o: { render?: RenderMode; gpu?: GpuMode; memory?: string; ext: string[] }) => {
     // stdout belongs to the protocol; logs go to stderr
-    await runMcpStdio({ defaults: { render: o.render, memory: o.memory, extensions: o.ext.length ? o.ext : undefined } });
+    await runMcpStdio({
+      defaults: { render: o.render, gpu: o.gpu, memory: o.memory, extensions: o.ext.length ? o.ext : undefined },
+    });
   });
 
 program.parseAsync().catch(fail);

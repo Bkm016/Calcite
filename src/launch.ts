@@ -1,7 +1,7 @@
 import { Socket } from 'node:net';
 import { hmcJavaHome, hmcListEntry, hmcQuote, hmcVersionArgs, UTF8_CONSOLE_PROPS } from './hmc.js';
 import { javaProxyProps } from './net.js';
-import { CalciteError, type ClientOptions, type RenderMode, type ServerAddress } from './types.js';
+import { CalciteError, type ClientOptions, type GpuBackend, type RenderMode, type ServerAddress } from './types.js';
 
 /** Escapes a value for a java.util.Properties file. */
 export function propValue(value: string): string {
@@ -117,10 +117,15 @@ export async function tcpReachable(host: string, port: number, timeoutMs = 3000)
 }
 
 /** What to do when no graphics backend could be created. */
-export function noBackendHint(platform: NodeJS.Platform): string {
-  return platform === 'linux'
-    ? 'On Linux without a GPU install Mesa EGL (apt install libegl1 libegl-mesa0) or Vulkan (apt install mesa-vulkan-drivers), or use render "off".'
-    : 'Update the graphics drivers, or use render "off".';
+export function noBackendHint(platform: NodeJS.Platform, gpuBackend?: GpuBackend): string {
+  if (platform !== 'linux') return 'Update the graphics drivers, or use render "off".';
+  if (gpuBackend === 'virtualgl') {
+    return 'VirtualGL EGL failed to initialize the GPU. Check `calcite doctor`, verify VirtualGL 3.1.5+ and GPU EGL drivers, ensure /dev/dri/renderD* permissions, or fall back with `--gpu off`.';
+  }
+  if (gpuBackend === 'xorg') {
+    return 'Headless Xorg failed to create a graphics context. Verify the NVIDIA driver / xorg.conf, or switch to `--gpu auto` (VirtualGL EGL) or `--gpu off`.';
+  }
+  return 'On Linux without a GPU install Mesa EGL (apt install libegl1 libegl-mesa0) or Vulkan (apt install mesa-vulkan-drivers), or use render "off".';
 }
 
 export interface ServerWait {
@@ -181,7 +186,7 @@ export class BackendWatch {
   ) {}
 
   line(line: string): void {
-    const failure = /BackendCreationException: (.*)/.exec(line);
+    const failure = /BackendCreationException: (.*)/.exec(line) ?? /\[VGL\] ERROR:\s*(.*)/.exec(line);
     if (failure) {
       this.errors.push(failure[1].trim());
       clearTimeout(this.timer);

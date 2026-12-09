@@ -2,6 +2,49 @@ import type { CalcitePaths } from './paths.js';
 
 export type RenderMode = 'off' | 'on-demand' | 'always';
 
+/**
+ * Linux GPU acceleration setting:
+ * - "auto" (default): probe for a hardware GPU and VirtualGL EGL backend, falling back to Mesa software GL with a warning.
+ * - "off": force Mesa llvmpipe software rendering on Linux.
+ * - Explicit device: "/dev/dri/renderD128", "egl", "egl0", GPU index ("0", "1"), vendor ("nvidia", "amd", "intel"),
+ *   or headless Xorg fallback ("xorg", "xorg:<device>", "xorg::<display>"). Fails fast when unavailable.
+ */
+export type GpuMode = string;
+
+export type GpuBackend = 'virtualgl' | 'xorg' | 'native' | 'software';
+
+/** OpenGL / graphics device information reported live from the running game via the probe. */
+export interface GraphicsInfo {
+  /** GL_RENDERER (or Blaze3D device name), e.g. "NVIDIA GeForce RTX 5090 D/PCIe/SSE2". */
+  renderer?: string;
+  /** GL_VENDOR, e.g. "NVIDIA Corporation", "AMD", "Intel", "Mesa". */
+  vendor?: string;
+  /** GL_VERSION or driver version string. */
+  version?: string;
+  /** Graphics API backend when reported by the game (e.g. "OpenGL", "Vulkan"). */
+  backend?: string;
+}
+
+/** GPU acceleration status of a client. */
+export interface GpuStatus {
+  /** Requested GPU mode ("auto", "off", or an explicit device spec). */
+  requested: GpuMode;
+  /** Active rendering backend selected for this client. */
+  backend: GpuBackend;
+  /** Target DRI render node, VirtualGL EGL device, or Xorg display (e.g. "/dev/dri/renderD128", "egl0", ":100"). */
+  device?: string;
+  /** Why "auto" fell back to software rendering, when applicable. */
+  fallbackReason?: string;
+  /** Live GL_RENDERER reported by the running game once connected. */
+  renderer?: string;
+  /** Live GL_VENDOR reported by the running game once connected. */
+  vendor?: string;
+  /** Live GL_VERSION reported by the running game once connected. */
+  version?: string;
+  /** Graphics API backend reported by the game (e.g. "OpenGL", "Vulkan"). */
+  api?: string;
+}
+
 export type Account = { type: 'offline'; username: string } | { type: 'microsoft'; name?: string };
 
 export type Phase =
@@ -54,6 +97,12 @@ export interface ClientOptions {
    * default), 'always'. Rendering needs a display (Linux: DISPLAY or Xvfb) and, with an offline account, Linux.
    */
   render?: RenderMode;
+  /**
+   * Linux GPU rendering mode: 'auto' (default, uses hardware GPU via Xvfb + VirtualGL EGL when available and falls
+   * back to software rendering), 'off' (force Mesa llvmpipe), or an explicit device ('/dev/dri/renderD128', 'egl0',
+   * '0', 'nvidia', 'amd', 'intel', 'xorg', 'xorg::1'). Ignored on Windows/macOS.
+   */
+  gpu?: GpuMode;
   /** Explicit java executable for the game. */
   javaPath?: string;
   /** Download a Temurin runtime when the required Java is missing (default true). */
@@ -404,6 +453,8 @@ export interface GameState {
   disconnectReason?: string | null;
   fps?: number;
   noRender?: boolean;
+  /** Live OpenGL / GPU renderer info reported from the game's render thread. */
+  graphics?: GraphicsInfo;
   player?: PlayerState;
 }
 
@@ -604,6 +655,8 @@ export interface ClientStatus {
   phase: Phase;
   render: RenderMode;
   headless: boolean;
+  /** GPU acceleration backend, target device and live GL_RENDERER / GL_VENDOR once reported. */
+  gpu?: GpuStatus;
   /** X11 display attached to this client when rendering on Linux. */
   display?: string;
   /** Active video recording, if one is in progress. */

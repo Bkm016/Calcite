@@ -62,6 +62,7 @@ public final class Probe {
     private final Extensions extensions = new Extensions(this::sendEvent);
     private volatile Game game;
     private volatile Render render;
+    private volatile Status status;
     private volatile String initError;
     private Mappings mappings;
     private String names;
@@ -302,6 +303,7 @@ public final class Probe {
         }
         Watcher watcher = new Watcher(g, ref, menus, this::sendEvent);
         render = r;
+        this.status = status;
         game = g;
         timer.scheduleAtFixedRate(guarded(controls::pump), 10, 10, TimeUnit.MILLISECONDS);
         List<String> jars = new ArrayList<String>();
@@ -435,6 +437,10 @@ public final class Probe {
             info.put("renderToggle", render.renderToggleSupported());
             info.put("frameHook", hooks.isFrameHookActive());
             info.put("clockHook", hooks.isClockHookActive());
+            Map<String, Object> graphics = status == null ? null : status.cachedGraphics();
+            if (graphics != null) {
+                info.put("graphics", graphics);
+            }
         }
         info.put("extensions", extensions.loaded());
         return info;

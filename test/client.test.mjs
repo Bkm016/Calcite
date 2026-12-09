@@ -51,3 +51,15 @@ test('Client takes a server or a world, not both', () => {
   assert.deepEqual(c.status().world, { name: 'Survival', create: true, gameMode: 'survival' });
   assert.equal(c.status().server, undefined);
 });
+
+test('Client defaults gpu to auto and rejects invalid gpu values', () => {
+  const paths = resolvePaths('/tmp/calcite-unused');
+  const def = new Client({ name: 'g1', version: '1.21.11', paths });
+  assert.equal(def.gpu, 'auto');
+  const explicit = new Client({ name: 'g2', version: '1.21.11', gpu: '/dev/dri/renderD128', paths });
+  assert.equal(explicit.gpu, '/dev/dri/renderD128');
+  assert.throws(
+    () => new Client({ name: 'g3', version: '1.21.11', gpu: 'bad device', paths }),
+    (err) => err instanceof CalciteError && err.code === 'bad_gpu',
+  );
+});

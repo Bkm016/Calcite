@@ -3,6 +3,7 @@ import { createServer } from 'node:net';
 import { test } from 'node:test';
 import {
   BackendWatch,
+  noBackendHint,
   reconnectDelay,
   reconnectLimit,
   waitForServer,
@@ -88,6 +89,18 @@ test('BackendWatch stands down once a backend comes up', (t) => {
   watch.dispose();
   t.mock.timers.tick(5000);
   assert.equal(stuck, false);
+});
+
+test('BackendWatch captures VirtualGL errors and noBackendHint tailors advice', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const reports = [];
+  const watch = new BackendWatch((errors) => reports.push([...errors]), 500);
+  watch.line('[VGL] ERROR: Could not open display /dev/dri/renderD128.');
+  t.mock.timers.tick(500);
+  assert.deepEqual(reports, [['Could not open display /dev/dri/renderD128.']]);
+  assert.match(noBackendHint('linux', 'virtualgl'), /VirtualGL/);
+  assert.match(noBackendHint('linux', 'xorg'), /Xorg/);
+  assert.match(noBackendHint('linux', 'software'), /Mesa EGL/);
 });
 
 test('tcpReachable', async () => {

@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { acquireDisplay, type DisplayLease } from './display.js';
+import { acquireDisplay, type AcquireDisplayOptions, type DisplayLease } from './display.js';
 import { killTree, type HmcRun } from './hmc.js';
 import { probeConfig, type ProbeSettings } from './launch.js';
 import { ProbeServer } from './probe-server.js';
@@ -13,7 +13,7 @@ export interface GameRunSetup {
   name: string;
   probe: Omit<ProbeSettings, 'port' | 'token'>;
   /** Display to acquire for a rendering client; absent when headless. */
-  display?: { forceVirtual: boolean };
+  display?: AcquireDisplayOptions;
 }
 
 /** What one launch of the game holds: the probe endpoint and its settings file, the display, the process and the poller. */

@@ -26,6 +26,10 @@ export type {
   ExtensionInfo,
   GameEvent,
   GameState,
+  GpuBackend,
+  GpuMode,
+  GpuStatus,
+  GraphicsInfo,
   HitTarget,
   InstallOptions,
   InventoryInfo,
@@ -64,6 +68,8 @@ export type { CalcitePaths } from './paths.js';
 export { findJavaInstalls, ensureJava } from './java.js';
 export type { JavaInstall } from './java.js';
 export { resolveVersion } from './mojang.js';
+export { discoverLinuxGpus, inspectLinuxGpuEnvironment, parseGpuMode } from './gpu.js';
+export type { GpuVendor, LinuxGpuDevice, LinuxGpuDiagnostics } from './gpu.js';
 export { setLogLevel } from './log.js';
 export { ClientManager } from './manager.js';
 export { offlineUuid, startPaperServer } from './paper.js';

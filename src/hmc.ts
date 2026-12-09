@@ -97,6 +97,8 @@ export interface HmcRunOptions {
   props?: Record<string, string>;
   /** HeadlessMC command line, e.g. ["launch", "1.21.11", "--headless"]. */
   command: string[];
+  /** Optional wrapper command prepended before java (e.g. ["/opt/VirtualGL/bin/vglrun", "-d", "/dev/dri/renderD128"]). */
+  commandPrefix?: string[];
   env?: NodeJS.ProcessEnv;
   onLine?: (line: string) => void;
 }
@@ -158,9 +160,12 @@ export function runHmc(opts: HmcRunOptions): HmcRun {
     ...javaProxyProps(),
     ...opts.props,
   };
-  const args = [...Object.entries(props).map(([k, v]) => `-D${k}=${v}`), '-jar', opts.hmcJar, ...opts.command];
+  const javaArgs = [...Object.entries(props).map(([k, v]) => `-D${k}=${v}`), '-jar', opts.hmcJar, ...opts.command];
+  const [execBin, execArgs] = opts.commandPrefix?.length
+    ? [opts.commandPrefix[0], [...opts.commandPrefix.slice(1), opts.javaPath, ...javaArgs]]
+    : [opts.javaPath, javaArgs];
   mkdirSync(opts.location, { recursive: true });
-  const child = spawn(opts.javaPath, args, {
+  const child = spawn(execBin, execArgs, {
     cwd: opts.location,
     env: opts.env ?? process.env,
     stdio: ['pipe', 'pipe', 'pipe'],

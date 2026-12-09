@@ -64,6 +64,7 @@ export class Client extends ClientCore {
   async state(): Promise<GameState> {
     const state = await this.requireProbe().request<GameState>('state');
     this.lastState = state;
+    this.recordGraphics(state.graphics);
     return state;
   }
 

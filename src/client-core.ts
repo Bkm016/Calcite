@@ -1,9 +1,10 @@
 import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
 import { prepareAccount, syncAccount } from './accounts.js';
-import { which } from './display.js';
+import { applyDisplayEnv, which } from './display.js';
 import { Feed } from './feed.js';
 import { GameRun } from './game-run.js';
+import { isExplicitGpuMode, isSoftwareRendererName, isXorgGpuMode, parseGpuMode } from './gpu.js';
 import { killTree, runHmc, writeHmcProfile, type HmcRunOptions } from './hmc.js';
 import { assetsVerified, installProbe, markAssetsVerified, prepareGame, type PreparedGame } from './install.js';
 import {
@@ -38,6 +39,9 @@ import {
   type ClientStatus,
   type GameEvent,
   type GameState,
+  type GpuMode,
+  type GpuStatus,
+  type GraphicsInfo,
   type LogLine,
   type Phase,
   type RenderMode,
@@ -58,6 +62,7 @@ export abstract class ClientCore extends EventEmitter<ClientEvents> {
   readonly paths: CalcitePaths;
   readonly gameDir: string;
   readonly render: RenderMode;
+  readonly gpu: GpuMode;
   readonly account: Account;
   readonly server?: ServerAddress;
   readonly world?: WorldOptions;
@@ -74,6 +79,11 @@ export abstract class ClientCore extends EventEmitter<ClientEvents> {
   private mods: ModFile[] = [];
   protected headlessValue = false;
   protected lastState: GameState | undefined;
+  private gpuStatus: GpuStatus | undefined;
+  private graphicsLogged = false;
+  /** Non-null after "--gpu auto" fell back to software rendering following a runtime GPU startup failure. */
+  private autoSoftwareFallbackReason: string | undefined;
+  private gpuFallbackInProgress = false;
   private lastError: string | undefined;
   /** Error code of a failure that relaunching cannot fix (reported by start() instead of "crashed"). */
   private fatalCode: string | undefined;
@@ -95,6 +105,7 @@ export abstract class ClientCore extends EventEmitter<ClientEvents> {
     this.paths = options.paths ?? resolvePaths();
     this.gameDir = join(this.paths.instances, options.name);
     this.render = options.render ?? 'on-demand';
+    this.gpu = parseGpuMode(options.gpu);
     this.account = options.account ?? { type: 'offline', username: defaultUsername(options.name) };
     if (this.account.type === 'offline' && !/^[A-Za-z0-9_]{3,16}$/.test(this.account.username)) {
       throw new CalciteError('bad_username', `Offline username must be 3-16 letters, digits or underscores: "${this.account.username}"`);
@@ -156,6 +167,8 @@ export abstract class ClientCore extends EventEmitter<ClientEvents> {
     this.stopping = false;
     this.everInGame = false;
     this.reconnects = 0;
+    this.autoSoftwareFallbackReason = undefined;
+    this.gpuFallbackInProgress = false;
     this.lastError = undefined;
     this.fatalCode = undefined;
     const timeout = this.options.startTimeoutMs ?? 15 * 60_000;
@@ -221,9 +234,18 @@ export abstract class ClientCore extends EventEmitter<ClientEvents> {
     const probeJar = await installProbe(this.paths);
     if (this.server) await this.waitForServer(this.server);
 
+    // HeadlessMC only allows offline rendering when Xvfb is detected; headless Xorg cannot satisfy that check.
+    if (!this.headlessValue && process.platform === 'linux' && this.account.type === 'offline' && isXorgGpuMode(this.gpu)) {
+      throw new CalciteError(
+        'gpu_unavailable',
+        `Headless Xorg ("--gpu ${this.gpu}") cannot be used with an offline account because HeadlessMC forces offline launches headless without Xvfb. Use Xvfb + VirtualGL ("--gpu auto" or "--gpu /dev/dri/renderD128") for offline accounts, or sign in with a Microsoft account (--microsoft) to use headless Xorg.`,
+      );
+    }
+
     // offline accounts may only render on a virtual display (HeadlessMC); on-demand clients stay invisible when Xvfb exists
     const hasVirtualDisplay = process.env.DISPLAY && process.env.CALCITE_DISPLAY_KIND === 'xvfb';
     const forceVirtual = !hasVirtualDisplay && (this.account.type === 'offline' || (this.render === 'on-demand' && which('Xvfb') !== null));
+    const effectiveGpu: GpuMode = this.autoSoftwareFallbackReason ? 'off' : this.gpu;
     const run = await GameRun.open({
       dir: this.paths.probe,
       name: this.options.name,
@@ -234,9 +256,41 @@ export abstract class ClientCore extends EventEmitter<ClientEvents> {
         headless: this.headlessValue,
         render: this.render,
       },
-      display: this.headlessValue ? undefined : { forceVirtual },
+      display: this.headlessValue ? undefined : { forceVirtual, gpu: effectiveGpu },
     });
     this.current = run;
+    this.graphicsLogged = false;
+    this.gpuStatus = run.display
+      ? {
+          ...run.display.gpu,
+          requested: this.gpu,
+          ...(this.autoSoftwareFallbackReason ? { fallbackReason: this.autoSoftwareFallbackReason } : {}),
+        }
+      : undefined;
+    if (run.display && this.gpuStatus) {
+      const g = this.gpuStatus;
+      if (g.fallbackReason) {
+        this.log.warn(g.fallbackReason);
+        this.note(g.fallbackReason);
+      } else if (g.backend === 'virtualgl') {
+        const vglTarget = run.display.env.VGL_DISPLAY;
+        const via = vglTarget && vglTarget !== g.device ? ` via ${vglTarget}` : '';
+        const msg = `GPU acceleration: virtualgl on ${g.device ?? 'egl'}${via} (display ${this.displayName ?? '?'})`;
+        this.log.info(msg);
+        this.note(msg);
+      } else if (g.backend === 'xorg') {
+        const disp = this.displayName ?? '?';
+        const msg = `GPU acceleration: headless Xorg on ${disp}${g.device && g.device !== disp ? ` (${g.device})` : ''}`;
+        this.log.info(msg);
+        this.note(msg);
+      } else if (g.backend === 'software' && g.requested === 'off') {
+        this.note('GPU acceleration disabled (--gpu off); using Mesa llvmpipe software rendering');
+      }
+      if (run.display.warning) {
+        this.log.warn(run.display.warning);
+        this.note(run.display.warning);
+      }
+    }
     run.probe.on('connected', () => this.onProbeConnected(run));
     run.probe.on('disconnected', () => this.note('probe disconnected'));
     run.probe.on('event', (e) => {
@@ -291,7 +345,8 @@ export abstract class ClientCore extends EventEmitter<ClientEvents> {
       location,
       props,
       command: hmcLaunchCommand({ versionId: json.id, loader, offline, headless: this.headlessValue, jvmArgs, gameArgs }),
-      env: { ...process.env, ...run.display?.env },
+      commandPrefix: run.display?.commandPrefix,
+      env: applyDisplayEnv(process.env, run.display),
       onLaunched: syncSession,
       onExit: syncSession,
     });
@@ -314,7 +369,14 @@ export abstract class ClientCore extends EventEmitter<ClientEvents> {
     let launched = false;
     const backend = new BackendWatch((errors) => {
       if (run !== this.current || this.stopping) return;
-      this.fail('renderer_unavailable', `No graphics backend could be created: ${errors.join('; ')}. ${noBackendHint(process.platform)}`);
+      if (this.canAutoFallbackToSoftware()) {
+        void this.fallbackToSoftware(`GPU backend (${this.gpuStatus?.backend ?? 'virtualgl'}) failed to initialize: ${errors.join('; ')}`);
+        return;
+      }
+      this.fail(
+        'renderer_unavailable',
+        `No graphics backend could be created: ${errors.join('; ')}. ${noBackendHint(process.platform, this.gpuStatus?.backend)}`,
+      );
     });
     const hmc = runHmc({
       ...opts,
@@ -354,6 +416,7 @@ export abstract class ClientCore extends EventEmitter<ClientEvents> {
     }
     const prev = this.lastState;
     this.lastState = state;
+    this.recordGraphics(state.graphics);
     if (JSON.stringify(prev) !== JSON.stringify(state)) this.emit('state', state);
     switch (gameStage(state)) {
       case 'mod_error':
@@ -444,15 +507,54 @@ export abstract class ClientCore extends EventEmitter<ClientEvents> {
     if (run !== this.current) return; // an older run
     this.emit('exit', code);
     this.note(`game process exited with code ${code}`);
-    if (this.stopping || this.relaunching || this.fatalCode) return;
-    const tail = this.logs
-      .since(0, (l) => l.source === 'game', 15)
-      .map((l) => l.line)
-      .join('\n');
+    if (this.stopping || this.relaunching || this.gpuFallbackInProgress || this.fatalCode) return;
+    const recent = this.logs.since(0, (l) => l.source === 'game', 25).map((l) => l.line);
+    const tail = recent.slice(-15).join('\n');
+    // When "--gpu auto" selected VirtualGL and the game died during startup with a VirtualGL/EGL/GLX error,
+    // automatically retry once with Mesa llvmpipe software rendering and emit a clear reason.
+    if (this.canAutoFallbackToSoftware()) {
+      const gpuErr = recent.find((l) =>
+        /\[VGL\] ERROR:|BackendCreationException:|GLFW error 6554[23]|Could not open display|Invalid EGL device/i.test(l),
+      );
+      if (gpuErr) {
+        void this.fallbackToSoftware(`GPU startup failed (${gpuErr.trim()})`);
+        return;
+      }
+    }
     this.lastError = `Game exited with code ${code}${tail ? `:\n${tail}` : ''}`;
     this.setPhase('crashed');
     // a crash during the very first start is reported to start(); later crashes are retried
     if (this.everInGame) void this.maybeReconnect();
+  }
+
+  private canAutoFallbackToSoftware(): boolean {
+    return (
+      !this.everInGame &&
+      !this.autoSoftwareFallbackReason &&
+      !this.gpuFallbackInProgress &&
+      this.gpu === 'auto' &&
+      this.gpuStatus?.backend === 'virtualgl'
+    );
+  }
+
+  /** Tears down a failed "--gpu auto" hardware launch and retries once with Mesa llvmpipe software rendering. */
+  private async fallbackToSoftware(cause: string): Promise<void> {
+    if (this.stopping || this.gpuFallbackInProgress) return;
+    this.gpuFallbackInProgress = true;
+    this.autoSoftwareFallbackReason = `${cause}; falling back to Mesa llvmpipe software rendering. Run \`calcite doctor\` to inspect GPU/VirtualGL setup.`;
+    try {
+      this.log.warn(this.autoSoftwareFallbackReason);
+      this.note(this.autoSoftwareFallbackReason);
+      await this.cleanupRun();
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- stop() may run during cleanup
+      if (this.stopping) return;
+      await this.launch();
+    } catch (err) {
+      this.lastError = (err as Error).message;
+      this.setPhase('crashed');
+    } finally {
+      this.gpuFallbackInProgress = false;
+    }
   }
 
   private async waitUntilStarted(timeoutMs: number): Promise<void> {
@@ -469,11 +571,51 @@ export abstract class ClientCore extends EventEmitter<ClientEvents> {
     }
   }
 
+  protected recordGraphics(graphics?: GraphicsInfo): void {
+    if (!graphics || (!graphics.renderer && !graphics.vendor)) return;
+    if (this.gpuStatus) {
+      this.gpuStatus = {
+        ...this.gpuStatus,
+        ...(graphics.renderer ? { renderer: graphics.renderer } : {}),
+        ...(graphics.vendor ? { vendor: graphics.vendor } : {}),
+        ...(graphics.version ? { version: graphics.version } : {}),
+        ...(graphics.backend ? { api: graphics.backend } : {}),
+      };
+    }
+    if (this.graphicsLogged) return;
+    this.graphicsLogged = true;
+    const summary = `graphics: GL_RENDERER="${graphics.renderer ?? '?'}" GL_VENDOR="${graphics.vendor ?? '?'}"${graphics.version ? ` (${graphics.version})` : ''}${graphics.backend ? ` [${graphics.backend}]` : ''}`;
+    this.log.info(summary);
+    this.note(summary);
+    if (
+      (this.gpuStatus?.backend === 'virtualgl' || this.gpuStatus?.backend === 'xorg') &&
+      graphics.renderer &&
+      isSoftwareRendererName(graphics.renderer)
+    ) {
+      if (isExplicitGpuMode(this.gpu)) {
+        this.fail(
+          'gpu_unavailable',
+          `Explicit GPU request "--gpu ${this.gpu}" initialized a software renderer ("${graphics.renderer}") instead of hardware acceleration. Run \`calcite doctor\` to verify GPU EGL drivers, /dev/dri permissions and VirtualGL, or pass "--gpu off" for software rendering.`,
+        );
+        return;
+      }
+      const warn = `GPU backend "${this.gpuStatus.backend}" is active, but GL_RENDERER reported "${graphics.renderer}" (software rendering). Run \`calcite doctor\` to inspect GPU EGL drivers, /dev/dri permissions and VirtualGL.`;
+      this.log.warn(warn);
+      this.note(warn);
+    } else if (this.gpu === 'off' && graphics.renderer && !isSoftwareRendererName(graphics.renderer)) {
+      const warn = `Software rendering was requested ("--gpu off"), but the game reported hardware renderer "${graphics.renderer}" (${graphics.backend ?? 'unknown backend'}).`;
+      this.log.warn(warn);
+      this.note(warn);
+    }
+  }
+
   private async cleanupRun(): Promise<void> {
     await this.beforeCleanup();
     const run = this.current;
     this.current = null;
     this.lastState = undefined;
+    this.gpuStatus = undefined;
+    this.graphicsLogged = false;
     await run?.dispose();
   }
 
@@ -533,6 +675,7 @@ export abstract class ClientCore extends EventEmitter<ClientEvents> {
       phase: this.phaseValue,
       render: this.render,
       headless: this.headlessValue,
+      gpu: this.gpuStatus ? { ...this.gpuStatus } : undefined,
       display: this.displayName,
       recording: this.activeRecording(),
       account: this.account,

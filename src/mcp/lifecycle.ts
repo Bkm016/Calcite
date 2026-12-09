@@ -51,6 +51,12 @@ export function registerLifecycleTools({ server, manager, paths, defaults }: Too
           .enum(['on-demand', 'always', 'off'])
           .optional()
           .describe('on-demand (default): render only for screenshots; always; off: no renderer at all'),
+        gpu: z
+          .string()
+          .optional()
+          .describe(
+            'Linux GPU acceleration: "auto" (default, uses hardware GPU via Xvfb+VirtualGL EGL when available and falls back to software), "off" (force software), or an explicit device ("/dev/dri/renderD128", "egl0", "0", "nvidia", "amd", "intel", "xorg[:<target>]")',
+          ),
         memory: z
           .string()
           .regex(/^\d+[MG]$/)
@@ -75,6 +81,7 @@ export function registerLifecycleTools({ server, manager, paths, defaults }: Too
         world: a.world,
         account,
         render: a.render ?? defaults.render,
+        gpu: a.gpu ?? defaults.gpu,
         memory: a.memory ?? defaults.memory,
         reconnect: a.reconnect ?? defaults.reconnect,
         startTimeoutMs: a.timeoutSeconds ? a.timeoutSeconds * 1000 : defaults.startTimeoutMs,
