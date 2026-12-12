@@ -70,7 +70,8 @@ final class Hooks {
     private boolean clockInitialized;
     private boolean needsReanchor;
     private int seenClockGeneration;
-    private double virtualNanosDouble;
+    private long clockOriginNanos;
+    private double elapsedNanos;
     private double virtualSecondsDouble;
     private double tickResidualDouble;
     private volatile Object lastTimer;
@@ -318,16 +319,18 @@ final class Hooks {
 
             ensureTimerFields(timer);
             if (!clockInitialized) {
-                virtualNanosDouble = System.nanoTime();
+                clockOriginNanos = System.nanoTime();
+                elapsedNanos = 0;
                 virtualSecondsDouble = readRealBlaze3dSeconds();
                 tickResidualDouble = fDeltaTickResidual != null ? fDeltaTickResidual.getFloat(timer) : 0.0;
                 clockInitialized = true;
                 needsReanchor = true;
             }
 
-            virtualNanosDouble += dtSec * 1_000_000_000.0;
+            // Keep fractional steps separate from the large nanoTime origin, even after long uptimes.
+            elapsedNanos += dtSec * 1_000_000_000.0;
             virtualSecondsDouble += dtSec;
-            long vNanos = (long) Math.floor(virtualNanosDouble);
+            long vNanos = clockOriginNanos + (long) Math.floor(elapsedNanos);
             long vMillis = vNanos / 1_000_000L;
             HookBridge.setVirtualClock(Thread.currentThread(), vNanos, virtualSecondsDouble);
 
