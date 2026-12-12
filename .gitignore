@@ -7,3 +7,4 @@ probe/build/
 examples/*/build/
 examples/*/*.jar
 .e2e/
+.vscode/
