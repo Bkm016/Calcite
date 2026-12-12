@@ -3,9 +3,11 @@ package calcite.probe;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 
 /**
  * Held controls and the running {@link Behavior}. Held keys are re-applied once per client tick by {@link #pump()},
@@ -31,6 +33,7 @@ final class Controls implements Ops.Module {
     private static final Key[] KEYS = Key.values();
 
     private final Game game;
+    private final Function<Runnable, ScheduledFuture<?>> schedulePump;
 
     // Everything below is only touched on the game thread.
     private final boolean[] held = new boolean[KEYS.length];
@@ -41,11 +44,12 @@ final class Controls implements Ops.Module {
     private Object lastPlayer;
     private int lastTick = Integer.MIN_VALUE;
 
-    private volatile boolean active;
+    private ScheduledFuture<?> pumpTask;
     private final AtomicBoolean pumping = new AtomicBoolean();
 
-    Controls(Game game) {
+    Controls(Game game, Function<Runnable, ScheduledFuture<?>> schedulePump) {
         this.game = game;
+        this.schedulePump = schedulePump;
     }
 
     @Override
@@ -68,7 +72,7 @@ final class Controls implements Ops.Module {
             b.controls = this;
             b.lastHealth = game.health(player);
             behavior = b;
-            active = true;
+            startPump();
             return null;
         });
         try {
@@ -131,7 +135,7 @@ final class Controls implements Ops.Module {
             keysDirty = true;
         }
         if (down) {
-            active = true;
+            startPump();
         }
     }
 
@@ -188,18 +192,29 @@ final class Controls implements Ops.Module {
 
     // ---------------------------------------------------------------- tick pump
 
-    /** Called every few milliseconds from the probe timer; runs {@link #tick} once per new client tick. */
-    void pump() {
-        if (active) {
-            game.runLater(pumping, () -> {
-                Object mc = game.minecraft();
-                try {
-                    tick(mc);
-                } catch (Throwable t) {
-                    finish(behavior, null, t);
-                }
-            });
+    /** Whether a held key or a running behavior needs game ticks. Game thread only. */
+    boolean active() {
+        return pumpTask != null;
+    }
+
+    /** Start and cancel on the game thread. An idle client needs no 10 ms timer. */
+    private void startPump() {
+        if (pumpTask == null) {
+            pumpTask = schedulePump.apply(this::pump);
         }
+    }
+
+    private void pump() {
+        game.runLater(pumping, () -> {
+            if (pumpTask == null) {
+                return; // cancelled while this tick was queued
+            }
+            try {
+                tick(game.minecraft());
+            } catch (Throwable t) {
+                finish(behavior, null, t);
+            }
+        });
     }
 
     private void tick(Object mc) throws Exception {
@@ -252,7 +267,10 @@ final class Controls implements Ops.Module {
         for (boolean h : held) {
             any |= h;
         }
-        active = any;
+        if (!any && pumpTask != null) {
+            pumpTask.cancel(false);
+            pumpTask = null;
+        }
     }
 
     private void clearHeld() {

@@ -35,10 +35,21 @@ public final class Mappings {
         public final String runtime;
         final Map<String, String> fields = new HashMap<String, String>();
         final Map<String, List<MethodEntry>> methods = new HashMap<String, List<MethodEntry>>();
+        // Most classes are only needed for type names. Build member maps on first lookup, then release the lines.
+        private volatile List<String> pending = new ArrayList<String>();
 
         ClassEntry(String named, String runtime) {
             this.named = named;
             this.runtime = runtime;
+        }
+
+        private synchronized void resolveMembers() {
+            if (pending != null) {
+                for (String line : pending) {
+                    parseMember(this, line);
+                }
+                pending = null;
+            }
         }
 
         public String field(String name) {
@@ -106,43 +117,43 @@ public final class Mappings {
             if (current == null) {
                 continue;
             }
-            String member = line.trim();
-            if (member.startsWith("#")) {
-                continue;
-            }
-            int arrow = member.indexOf(" -> ");
-            if (arrow < 0) {
-                continue;
-            }
-            String runtime = member.substring(arrow + 4);
-            String left = member.substring(0, arrow);
-            // strip "12:34:" line number prefix of methods
-            int i = 0;
-            while (i < left.length() && (Character.isDigit(left.charAt(i)) || left.charAt(i) == ':')) {
-                i++;
-            }
-            left = left.substring(i);
-            int space = left.indexOf(' ');
-            if (space < 0) {
-                continue;
-            }
-            String rest = left.substring(space + 1);
-            int paren = rest.indexOf('(');
-            if (paren < 0) {
-                current.fields.put(rest, runtime);
+            // Keep malformed signature errors at load time, before a candidate mapping is selected.
+            int open = line.indexOf('(');
+            if (open >= 0 && line.lastIndexOf(')', line.indexOf(" -> ")) < open) {
+                parseMember(current, line);
             } else {
-                String name = rest.substring(0, paren);
-                String params = rest.substring(paren + 1, rest.lastIndexOf(')'));
-                String[] types = params.isEmpty() ? new String[0] : params.split(",");
-                List<MethodEntry> list = current.methods.get(name);
-                if (list == null) {
-                    list = new ArrayList<MethodEntry>(1);
-                    current.methods.put(name, list);
-                }
-                list.add(new MethodEntry(runtime, types));
+                current.pending.add(line);
             }
         }
         return m;
+    }
+
+    private static void parseMember(ClassEntry current, String line) {
+        String member = line.trim();
+        if (member.startsWith("#")) {
+            return;
+        }
+        // The optional "12:34:" prefix is part of the first token (the return type).
+        int arrow = member.indexOf(" -> ");
+        int space = member.indexOf(' ');
+        if (arrow < 0 || space >= arrow) {
+            return;
+        }
+        String runtime = member.substring(arrow + 4);
+        int paren = member.indexOf('(', space + 1);
+        if (paren < 0 || paren >= arrow) {
+            current.fields.put(member.substring(space + 1, arrow), runtime);
+        } else {
+            String name = member.substring(space + 1, paren);
+            String params = member.substring(paren + 1, member.lastIndexOf(')', arrow - 1));
+            String[] types = params.isEmpty() ? new String[0] : params.split(",");
+            List<MethodEntry> list = current.methods.get(name);
+            if (list == null) {
+                list = new ArrayList<MethodEntry>(1);
+                current.methods.put(name, list);
+            }
+            list.add(new MethodEntry(runtime, types));
+        }
     }
 
     public boolean isIdentity() {
@@ -173,7 +184,11 @@ public final class Mappings {
 
     /** Mapping entry for a runtime class name, or null. */
     public ClassEntry byRuntime(String runtime) {
-        return byRuntime.get(runtime);
+        ClassEntry entry = byRuntime.get(runtime);
+        if (entry != null && entry.pending != null) {
+            entry.resolveMembers();
+        }
+        return entry;
     }
 
     /** Converts an official type name (e.g. "net.minecraft.world.entity.Entity[]") into a runtime type name. */

@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
+import java.util.function.DoubleSupplier;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
@@ -38,8 +39,7 @@ final class BlockSearch implements Ops.Module {
         ops.add("find_blocks", a -> {
             List<Pattern> patterns = new ArrayList<Pattern>();
             for (String id : a.strings("blocks")) {
-                game.requireRegistered("BLOCK", "block", id);
-                patterns.add(glob(World.qualify(id)));
+                patterns.add(game.requireRegistered("BLOCK", "block", id));
             }
             int radius = Math.max(1, Math.min(MAX_RADIUS, a.integer("radius", 32)));
             return find(patterns, radius, Math.max(1, a.integer("limit", 16)));
@@ -61,7 +61,7 @@ final class BlockSearch implements Ops.Module {
 
     private Map<String, Object> find(final List<Pattern> patterns, final int radius, final int limit) throws Exception {
         final Object[] captured = new Object[2];
-        game.withPlayer((mc, player) -> {
+        game.readWithPlayer((mc, player) -> {
             captured[0] = game.optGet(mc, "level");
             captured[1] = game.position(player);
             return null;
@@ -71,22 +71,28 @@ final class BlockSearch implements Ops.Module {
         Matcher matcher = new Matcher(patterns);
         // farthest of the best matches on top, so it is the one replaced by a nearer one
         PriorityQueue<Match> best = new PriorityQueue<Match>(limit, (p, q) -> Double.compare(q.distanceSq, p.distanceSq));
-        Sections sections = new Sections(level);
+        int radiusSq = radius * radius;
+        Sections sections = new Sections(level, origin, () -> best.size() < limit ? radiusSq : best.peek().distanceSq);
         int ox = (int) Math.floor(origin[0]), oy = (int) Math.floor(origin[1]), oz = (int) Math.floor(origin[2]);
         long deadline = System.currentTimeMillis() + BUDGET_MS;
         boolean truncated = false;
         for (int[] chunk : chunksByDistance(ox >> 4, oz >> 4, (radius >> 4) + 1)) {
-            if (best.size() >= limit && chunkDistanceSq(chunk, origin) > best.peek().distanceSq) {
-                break; // every remaining chunk is farther than the matches found
+            double nearest = chunkDistanceSq(chunk, origin);
+            if (best.size() >= limit && nearest > best.peek().distanceSq) {
+                break; // retain the original stopping point once the result set is full
             }
             if (System.currentTimeMillis() > deadline) {
                 truncated = true;
                 break;
             }
+            // Before the result set fills, skip only this chunk: edge distances need not be monotone.
+            if (nearest > radiusSq) {
+                continue;
+            }
             sections.scan(chunk[0], chunk[1], oy - radius, oy + radius, matcher, (x, y, z, id) -> {
                 double dx = x + 0.5 - origin[0], dy = y + 0.5 - origin[1], dz = z + 0.5 - origin[2];
                 double d = dx * dx + dy * dy + dz * dz;
-                if (d <= (double) radius * radius && (best.size() < limit || d < best.peek().distanceSq)) {
+                if (d <= radiusSq && (best.size() < limit || d < best.peek().distanceSq)) {
                     best.add(new Match(x, y, z, id, d));
                     if (best.size() > limit) {
                         best.poll();
@@ -171,6 +177,8 @@ final class BlockSearch implements Ops.Module {
     /** Reads the sections of loaded chunks; the reflective lookups happen once per search. */
     private final class Sections {
         private final Object level;
+        private final double[] origin;
+        private final DoubleSupplier distanceLimitSq;
         private final Method getChunk;
         private final Method hasChunk;
         private final Method sectionY;
@@ -178,8 +186,10 @@ final class BlockSearch implements Ops.Module {
         private Method getState;
         private Method maybeHas;
 
-        Sections(Object level) {
+        Sections(Object level, double[] origin, DoubleSupplier distanceLimitSq) {
             this.level = level;
+            this.origin = origin;
+            this.distanceLimitSq = distanceLimitSq;
             this.getChunk = ref.method(level.getClass(), "getChunk", 2, "int", "int");
             this.hasChunk = ref.method(level.getClass(), "hasChunk", 2, "int", "int");
             this.sectionY = ref.method(level.getClass(), "getSectionYFromSectionIndex", 1, "int");
@@ -212,10 +222,25 @@ final class BlockSearch implements Ops.Module {
                 if (getState == null) {
                     getState = ref.method(section.getClass(), "getBlockState", 3, "int", "int", "int");
                 }
+                // Reuse the reflection arguments across up to 4096 reads of this section.
+                Object[] xyz = new Object[3];
                 for (int ly = Math.max(0, minY - baseY); ly <= Math.min(15, maxY - baseY); ly++) {
+                    // The bound can only shrink. Skip whole rows, keeping ties in the original scan order.
+                    double max = distanceLimitSq.getAsDouble();
+                    double dy = baseY + ly + 0.5 - origin[1];
+                    if (dy * dy > max) {
+                        continue;
+                    }
+                    xyz[1] = ly;
                     for (int lz = 0; lz < 16; lz++) {
+                        double dz = cz * 16 + lz + 0.5 - origin[2];
+                        if (dy * dy + dz * dz > max) {
+                            continue;
+                        }
+                        xyz[2] = lz;
                         for (int lx = 0; lx < 16; lx++) {
-                            String id = matcher.match(getState.invoke(section, lx, ly, lz));
+                            xyz[0] = lx;
+                            String id = matcher.match(getState.invoke(section, xyz));
                             if (id != null) {
                                 visitor.visit(cx * 16 + lx, baseY + ly, cz * 16 + lz, id);
                             }

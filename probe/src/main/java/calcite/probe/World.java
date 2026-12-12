@@ -19,11 +19,11 @@ final class World implements Ops.Module {
     @Override
     public void register(Ops ops) {
         ops.add("block", a -> block(a.blockPos()));
-        ops.add("target", a -> game.withPlayer((mc, player) -> describeHit(mc)));
+        ops.add("target", a -> game.readWithPlayer((mc, player) -> describeHit(mc)));
     }
 
     Map<String, Object> block(final int[] pos) throws Exception {
-        return game.withPlayer((mc, player) -> {
+        return game.readWithPlayer((mc, player) -> {
             Object state = blockState(mc, pos);
             Map<String, Object> out = new LinkedHashMap<String, Object>();
             out.put("x", pos[0]);

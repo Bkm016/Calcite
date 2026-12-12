@@ -23,7 +23,21 @@ public final class Ref {
 
     private final Mappings mappings;
     private final ClassLoader loader;
-    private final Map<String, Object> cache = new ConcurrentHashMap<String, Object>();
+    private final Map<String, Object> classes = new ConcurrentHashMap<String, Object>();
+
+    // Use the runtime class itself as the owner. Frequent field and getter lookups then need only the name.
+    private static final class Members {
+        final Map<String, Object> fields = new ConcurrentHashMap<String, Object>();
+        final Map<String, Object> getters = new ConcurrentHashMap<String, Object>();
+        final Map<String, Object> methods = new ConcurrentHashMap<String, Object>();
+    }
+
+    private final ClassValue<Members> members = new ClassValue<Members>() {
+        @Override
+        protected Members computeValue(Class<?> owner) {
+            return new Members();
+        }
+    };
 
     public Ref(Mappings mappings, ClassLoader loader) {
         this.mappings = mappings;
@@ -36,8 +50,10 @@ public final class Ref {
 
     /** Loads a class by official name; returns null when missing. */
     public Class<?> cls(String named) {
-        String key = "c:" + named;
-        Object hit = cache.get(key);
+        if (named == null) {
+            return null;
+        }
+        Object hit = classes.get(named);
         if (hit != null) {
             return hit == MISS ? null : (Class<?>) hit;
         }
@@ -50,7 +66,7 @@ public final class Ref {
                 // not present in this version
             }
         }
-        cache.put(key, result == null ? MISS : result);
+        classes.put(named, result == null ? MISS : result);
         return result;
     }
 
@@ -81,8 +97,11 @@ public final class Ref {
 
     /** Field by official name, searched through the hierarchy of {@code owner}. */
     public Field field(Class<?> owner, String name) {
-        String key = "f:" + owner.getName() + "#" + name;
-        Object hit = cache.get(key);
+        if (name == null) {
+            return null;
+        }
+        Map<String, Object> fields = members.get(owner).fields;
+        Object hit = fields.get(name);
         if (hit != null) {
             return hit == MISS ? null : (Field) hit;
         }
@@ -100,7 +119,7 @@ public final class Ref {
                 // keep searching
             }
         }
-        cache.put(key, result == null ? MISS : result);
+        fields.put(name, result == null ? MISS : result);
         return result;
     }
 
@@ -117,16 +136,26 @@ public final class Ref {
      * {@code paramTypes} (official names, optional) disambiguates overloads.
      */
     public Method method(Class<?> owner, String name, int paramCount, String... paramTypes) {
-        StringBuilder key = new StringBuilder("m:").append(owner.getName()).append('#').append(name).append('/').append(paramCount);
-        for (String p : paramTypes) {
-            key.append(',').append(p);
+        if (name == null) {
+            return null;
         }
-        Object hit = cache.get(key.toString());
+        Members cache = members.get(owner);
+        Map<String, Object> methods = cache.getters;
+        String key = name;
+        if (paramCount != 0 || paramTypes.length != 0) {
+            methods = cache.methods;
+            StringBuilder signature = new StringBuilder(name).append('/').append(paramCount);
+            for (String p : paramTypes) {
+                signature.append(',').append(p);
+            }
+            key = signature.toString();
+        }
+        Object hit = methods.get(key);
         if (hit != null) {
             return hit == MISS ? null : (Method) hit;
         }
         Method result = findMethod(owner, name, paramCount, paramTypes);
-        cache.put(key.toString(), result == null ? MISS : result);
+        methods.put(key, result == null ? MISS : result);
         return result;
     }
 

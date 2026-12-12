@@ -397,9 +397,10 @@ final class FramebufferRecorder implements Ops.Module {
             this.frameIntervalNanos = Math.round(1_000_000_000.0 / fps);
             this.fixedStepSeconds = 1.0 / fps;
 
-            // Allocate buffers before opening the loopback socket so allocation failure never leaks an FD.
+            // A short clip cannot use more buffers than frames. Allocate before opening the socket.
+            int buffers = maxFrames > 0 ? Math.min(maxFrames, POOL_CAPACITY) : POOL_CAPACITY;
             this.freePool = new ArrayBlockingQueue<byte[]>(POOL_CAPACITY);
-            for (int i = 0; i < POOL_CAPACITY; i++) {
+            for (int i = 0; i < buffers; i++) {
                 this.freePool.add(new byte[frameBytes]);
             }
             this.writeQueue = new ArrayBlockingQueue<FramePacket>(POOL_CAPACITY + 2);
@@ -636,7 +637,8 @@ final class FramebufferRecorder implements Ops.Module {
         private void initGlResources() throws Exception {
             int prevPbo = gl.getInteger(GL_PIXEL_PACK_BUFFER_BINDING);
             try {
-                for (int i = 0; i < PBO_COUNT; i++) {
+                int slots = maxFrames > 0 ? Math.min(maxFrames, PBO_COUNT) : PBO_COUNT;
+                for (int i = 0; i < slots; i++) {
                     pboIds[i] = gl.genBuffers();
                     gl.bindBuffer(GL_PIXEL_PACK_BUFFER, pboIds[i]);
                     gl.bufferData(GL_PIXEL_PACK_BUFFER, frameBytes, GL_STREAM_READ);

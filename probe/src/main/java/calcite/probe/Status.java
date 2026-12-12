@@ -44,7 +44,7 @@ final class Status implements Ops.Module {
             out.put("inGame", false);
             return out;
         }
-        return game.onGameThread(() -> {
+        return game.readOnGameThread(() -> {
             Map<String, Object> s = new LinkedHashMap<String, Object>();
             s.put("ready", true);
             s.put("headless", game.headless());
@@ -319,7 +319,7 @@ final class Status implements Ops.Module {
     /** Entities known to the client, optionally only those within {@code radius} blocks of the player. */
     List<Map<String, Object>> entities(final double radius, final int limit, final boolean includeSelf) throws Exception {
         final Object mc = game.requireMinecraft();
-        return game.onGameThread(() -> {
+        return game.readOnGameThread(() -> {
             List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
             Object player = game.optGet(mc, "player");
             double[] origin = player == null ? null : game.position(player);

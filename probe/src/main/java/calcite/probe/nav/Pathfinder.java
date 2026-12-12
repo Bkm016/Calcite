@@ -1,6 +1,7 @@
 package calcite.probe.nav;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -67,7 +68,9 @@ public final class Pathfinder {
         }
     }
 
-    private final Map<Long, Node> nodes = new HashMap<Long, Node>();
+    // Search nodes are only inserted and looked up, never removed individually. Store them without boxed keys.
+    private Node[] nodes = new Node[64];
+    private int nodeCount;
     private final PriorityQueue<Entry> open = new PriorityQueue<Entry>();
     private Goal goal;
 
@@ -77,7 +80,10 @@ public final class Pathfinder {
      */
     public Path find(double x, double y, double z, Goal goal, int maxNodes, long maxMillis) {
         this.goal = goal;
-        nodes.clear();
+        if (nodeCount != 0) {
+            Arrays.fill(nodes, null);
+            nodeCount = 0;
+        }
         open.clear();
         Node start = startNode(x, y, z);
         start.g = 0;
@@ -229,17 +235,39 @@ public final class Pathfinder {
     }
 
     private Node node(int x, int y, int z, double floor) {
-        long key = key(x, y, z);
-        Node n = nodes.get(key);
+        int slot = nodeSlot(key(x, y, z));
+        Node n = nodes[slot];
         if (n == null) {
             n = new Node(x, y, z, floor, goal.estimate(x, floor, z));
-            nodes.put(key, n);
+            nodes[slot] = n;
+            if (++nodeCount * 3 >= nodes.length * 2) {
+                Node[] old = nodes;
+                nodes = new Node[old.length * 2];
+                for (Node entry : old) {
+                    if (entry != null) {
+                        nodes[nodeSlot(key(entry.x, entry.y, entry.z))] = entry;
+                    }
+                }
+            }
         }
         return n;
     }
 
+    /** Linear probing from the high bits of the mixed key: the low bits only depend on y. */
+    private int nodeSlot(long mixedKey) {
+        int mask = nodes.length - 1;
+        int i = (int) (mixedKey >>> Long.numberOfLeadingZeros(mask));
+        Node n;
+        while ((n = nodes[i]) != null && key(n.x, n.y, n.z) != mixedKey) {
+            i = (i + 1) & mask;
+        }
+        return i;
+    }
+
     private static long key(int x, int y, int z) {
-        return ((long) x & 0x3FFFFFF) << 38 | ((long) z & 0x3FFFFFF) << 12 | (y & 0xFFF);
+        long packed = ((long) x & 0x3FFFFFF) << 38 | ((long) z & 0x3FFFFFF) << 12 | (y & 0xFFF);
+        // Spread neighbouring columns across buckets. Odd multiplication keeps the key one-to-one.
+        return packed * 0x9E3779B97F4A7C15L;
     }
 
     private List<Path.Step> trace(Node end) {
@@ -254,7 +282,10 @@ public final class Pathfinder {
     /** Remembers every space read during one search; terrain reads go through reflection. */
     private static final class CachedTerrain implements Terrain {
         private final Terrain source;
-        private final Map<Long, Cell> cells = new HashMap<Long, Cell>();
+        private final Map<Long, Cell[]> tiles = new HashMap<Long, Cell[]>();
+        // An expansion can straddle tile edges on all three axes. Keep one tile for each parity combination.
+        private final long[] keys = new long[8];
+        private final Cell[][] recent = new Cell[8][];
 
         CachedTerrain(Terrain source) {
             this.source = source;
@@ -262,11 +293,23 @@ public final class Pathfinder {
 
         @Override
         public Cell cell(int x, int y, int z) {
-            long key = key(x, y, z);
-            Cell c = cells.get(key);
+            long key = key(x & ~3, y & ~3, z & ~3);
+            int slot = (x & 4) | ((z & 4) >> 1) | ((y & 4) >> 2);
+            Cell[] tile = recent[slot];
+            if (tile == null || key != keys[slot]) {
+                tile = tiles.get(key);
+                if (tile == null) {
+                    tile = new Cell[64];
+                    tiles.put(key, tile);
+                }
+                keys[slot] = key;
+                recent[slot] = tile;
+            }
+            int index = (x & 3) << 4 | (z & 3) << 2 | (y & 3);
+            Cell c = tile[index];
             if (c == null) {
                 c = source.cell(x, y, z);
-                cells.put(key, c);
+                tile[index] = c;
             }
             return c;
         }

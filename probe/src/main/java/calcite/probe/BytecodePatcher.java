@@ -27,6 +27,8 @@ final class BytecodePatcher {
     enum Kind {
         /** {@code HookBridge.method()V} (4 bytes, branchless). */
         VOID_ZERO_ARGS(4, 0, -1),
+        /** {@code arg0 = HookBridge.method(arg0)} for a static method taking a double. */
+        STATIC_DOUBLE_ARG(8, 2, -1),
         /** {@code HookBridge.method(this)V} (4 bytes, branchless). */
         VOID_THIS(4, 1, -1),
         /** {@code HookBridge.method(this, boolean arg1)V} (8 bytes, branchless). */
@@ -358,6 +360,13 @@ final class BytecodePatcher {
                 return new byte[]{
                         (byte) 0xB8, hi, lo, // invokestatic
                         0x00                 // nop
+                };
+            case STATIC_DOUBLE_ARG:
+                return new byte[]{
+                        0x26,                // dload_0
+                        (byte) 0xB8, hi, lo, // invokestatic
+                        0x47,                // dstore_0
+                        0x00, 0x00, 0x00
                 };
             case VOID_THIS:
                 return new byte[]{

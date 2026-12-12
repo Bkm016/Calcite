@@ -231,7 +231,6 @@ public final class Probe {
     private void initGame() {
         try {
             List<String> candidates = nameCandidates();
-            Map<String, Mappings> tables = new HashMap<String, Mappings>(preloadedMappings);
             Ref ref = null;
             while (ref == null) {
                 Map<String, Class<?>> loaded = new HashMap<String, Class<?>>();
@@ -239,10 +238,10 @@ public final class Probe {
                     loaded.put(k.getName(), k);
                 }
                 for (String candidate : candidates) {
-                    Mappings m = tables.get(candidate);
+                    Mappings m = preloadedMappings.get(candidate);
                     if (m == null) {
                         m = "official".equals(candidate) ? Mappings.identity() : Mappings.load(new File(candidate).toPath());
-                        tables.put(candidate, m);
+                        preloadedMappings.put(candidate, m);
                     }
                     String runtimeName = m.runtimeClass(MINECRAFT);
                     Class<?> minecraft = runtimeName == null ? null : loaded.get(runtimeName);
@@ -266,6 +265,8 @@ public final class Probe {
                     sleep(500);
                 }
             }
+            // Only the selected table is needed after detecting the loader's naming scheme.
+            preloadedMappings.clear();
             Game g = new Game(ref, "true".equals(args.get("headless")));
             while (g.minecraft() == null) {
                 sleep(250);
@@ -283,7 +284,7 @@ public final class Probe {
         World world = new World(g, ref);
         Aim aim = new Aim(g, ref, world);
         Menus menus = new Menus(g, ref, world);
-        Controls controls = new Controls(g);
+        Controls controls = new Controls(g, pump -> timer.scheduleAtFixedRate(guarded(pump), 10, 10, TimeUnit.MILLISECONDS));
         Status status = new Status(g, ref);
         BlockTerrain terrain = new BlockTerrain(g, ref, world);
         Actions actions = new Actions(g, ref, world, aim, controls);
@@ -306,7 +307,6 @@ public final class Probe {
         render = r;
         this.status = status;
         game = g;
-        timer.scheduleAtFixedRate(guarded(controls::pump), 10, 10, TimeUnit.MILLISECONDS);
         List<String> jars = new ArrayList<String>();
         for (int i = 1; args.containsKey("extensions." + i); i++) {
             jars.add(args.get("extensions." + i));

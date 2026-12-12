@@ -17,6 +17,7 @@ public final class HookBridge {
      *   <li>{@code [1]}: {@code java.util.function.Consumer<Object>} — {@code onFrameEnd(window)}</li>
      *   <li>{@code [2]}: {@code java.util.function.ToIntFunction<Object[]>} — {@code onAdvanceTime(timer, realMs, advanceGame)}</li>
      *   <li>{@code [3]}: {@code Runnable} — {@code beforeGlfwCreateWindow()}</li>
+     *   <li>{@code [4]}: {@code java.util.function.DoubleUnaryOperator} — {@code beforeGlfwWait(seconds)}</li>
      * </ul>
      */
     private static volatile Object[] handlers;
@@ -109,6 +110,19 @@ public final class HookBridge {
             return -1.0;
         }
         return virtualSeconds;
+    }
+
+    public static double beforeGlfwWait(double seconds) {
+        Object[] h = handlers;
+        if (h == null || h.length < 5 || h[4] == null) {
+            return seconds;
+        }
+        try {
+            return ((java.util.function.DoubleUnaryOperator) h[4]).applyAsDouble(seconds);
+        } catch (Throwable t) {
+            t.printStackTrace();
+            return seconds;
+        }
     }
 
     public static void beforeGlfwCreateWindow() {

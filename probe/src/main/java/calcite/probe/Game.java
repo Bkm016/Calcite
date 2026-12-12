@@ -2,15 +2,15 @@ package calcite.probe;
 
 import java.lang.reflect.Method;
 import java.util.Collection;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -21,6 +21,7 @@ public final class Game {
 
     private static final String MINECRAFT = "net.minecraft.client.Minecraft";
     static final long TIMEOUT_MS = 5000;
+    private static final long FRAME_GAP_NANOS = TimeUnit.MILLISECONDS.toNanos(5);
 
     /** Work that needs the player; runs on the game thread. */
     interface PlayerTask<T> {
@@ -29,6 +30,10 @@ public final class Game {
 
     private final Ref ref;
     private final boolean headless;
+    private final SynchronousQueue<Runnable> idleReads = new SynchronousQueue<Runnable>(true);
+    private volatile long lastReadDeadline;
+    private volatile long lastActionNanos;
+    private Method postEmptyEvent;
     private volatile Object minecraft;
 
     public Game(Ref ref, boolean headless) {
@@ -75,23 +80,119 @@ public final class Game {
 
     /** Runs {@code task} on the render thread and waits for the result (directly when already on it). */
     public <T> T onGameThread(final Callable<T> task, long timeoutMs) throws Exception {
+        if (headless) {
+            lastActionNanos = System.nanoTime();
+        }
+        return submit(task, timeoutMs, false);
+    }
+
+    /** Keep frame-rate picking through bursts of actions (e.g. look, then use). Snapshot polling is idle. */
+    boolean idleForRendering() {
+        long last = lastActionNanos;
+        return last == 0 || System.nanoTime() - last >= TimeUnit.MILLISECONDS.toNanos(500);
+    }
+
+    /** Only for snapshots. Actions and extension callbacks keep their normal place in Minecraft's executor. */
+    <T> T readOnGameThread(Callable<T> task, long timeoutMs) throws Exception {
+        return submit(task, timeoutMs, true);
+    }
+
+    private <T> T submit(final Callable<T> task, long timeoutMs, boolean read) throws Exception {
         Object mc = requireMinecraft();
         if (Boolean.TRUE.equals(optCall(mc, "isSameThread"))) {
             return task.call();
         }
         final CompletableFuture<T> future = new CompletableFuture<T>();
-        ((Executor) mc).execute(() -> {
+        Runnable work = () -> {
             try {
                 future.complete(task.call());
             } catch (Throwable t) {
                 future.completeExceptionally(t);
             }
-        });
+        };
+        long timeout = TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        boolean handedOff = false;
+        if (read) {
+            // Bridge short gaps between frames, but only post an event during a live window wait.
+            long deadline = lastReadDeadline;
+            long start = System.nanoTime();
+            long remaining = deadline - start;
+            // Headless frames still do CPU work. A short offer here can miss the next wait by an entire frame.
+            boolean betweenFrames = remaining < 1_000_000L;
+            if (deadline != 0 && remaining >= -FRAME_GAP_NANOS && Integer.valueOf(0).equals(optCall(mc, "getPendingTasksCount"))
+                    && (headless || betweenFrames || wakeWindow())) {
+                // A zero-capacity handoff cannot strand a task when the render thread resumes.
+                long handoff = betweenFrames ? FRAME_GAP_NANOS : 2_000_000L;
+                handedOff = idleReads.offer(work, Math.min(timeout, handoff), TimeUnit.NANOSECONDS);
+                timeout -= System.nanoTime() - start;
+            }
+        }
+        if (!handedOff) {
+            ((Executor) mc).execute(work);
+        }
         try {
-            return future.get(timeoutMs, TimeUnit.MILLISECONDS);
+            return future.get(timeout, TimeUnit.NANOSECONDS);
         } catch (java.util.concurrent.ExecutionException e) {
             throw ProbeException.unwrap(e);
         }
+    }
+
+    /** GLFW explicitly permits posting an empty event from a worker to wake the main thread. */
+    private boolean wakeWindow() {
+        try {
+            postEmptyEvent.invoke(null);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Offer idle time in the frame limiter to snapshot requests on the render thread. */
+    double waitForReads(double seconds) {
+        Object mc = minecraft;
+        if (mc == null || !(seconds >= 0.001 && seconds <= 0.1)
+                || !Boolean.TRUE.equals(optCall(mc, "isSameThread")) || optGet(mc, "level") == null) {
+            return seconds;
+        }
+        if (!headless) {
+            if (postEmptyEvent == null) {
+                try {
+                    Class<?> glfw = Class.forName("org.lwjgl.glfw.GLFW", false, mc.getClass().getClassLoader());
+                    postEmptyEvent = glfw.getMethod("glfwPostEmptyEvent");
+                } catch (ReflectiveOperationException e) {
+                    return seconds;
+                }
+            }
+            // Real GLFW must keep pumping input. The FPS limiter retries the wait after each event.
+            long start = System.nanoTime();
+            long deadline = start + (long) (seconds * 1_000_000_000L);
+            lastReadDeadline = deadline; // publishes postEmptyEvent to workers
+            Runnable read = idleReads.poll();
+            if (read == null) {
+                return seconds;
+            }
+            do {
+                read.run();
+            } while (deadline - System.nanoTime() > 0 && (read = idleReads.poll()) != null);
+            // GLFW requires a positive timeout, even if a read used up the remaining budget.
+            return Math.max(0.000001, (deadline - System.nanoTime()) / 1_000_000_000.0);
+        }
+        // Match HeadlessMC's Thread.sleep((long) (seconds * 1000)) rounding.
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos((long) (seconds * 1000));
+        lastReadDeadline = deadline;
+        try {
+            long remaining;
+            while ((remaining = deadline - System.nanoTime()) > 0) {
+                Runnable read = idleReads.poll(remaining, TimeUnit.NANOSECONDS);
+                if (read == null) {
+                    break;
+                }
+                read.run();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return Math.max(0L, deadline - System.nanoTime()) / 1_000_000_000.0;
     }
 
     /**
@@ -122,8 +223,13 @@ public final class Game {
         return onGameThread(() -> task.run(mc, requirePlayer(mc)), TIMEOUT_MS);
     }
 
-    /** Every id of a registry ({@code BLOCK}, {@code ITEM}, {@code ENTITY_TYPE}), or null when the game's registry cannot be read. */
-    Set<String> registryIds(String registry) {
+    <T> T readWithPlayer(final PlayerTask<T> task) throws Exception {
+        final Object mc = requireMinecraft();
+        return readOnGameThread(() -> task.run(mc, requirePlayer(mc)), TIMEOUT_MS);
+    }
+
+    /** Stop at the first matching registry key. If neither registry can be read, skip validation. */
+    private boolean registered(String registry, Pattern pattern) {
         for (String holder : new String[]{"net.minecraft.core.registries.BuiltInRegistries", "net.minecraft.core.Registry"}) {
             Class<?> k = ref.cls(holder);
             if (k == null) {
@@ -134,32 +240,28 @@ public final class Game {
                 Method keys = ref.method(reg.getClass(), "keySet", 0);
                 Object set = keys == null ? null : keys.invoke(reg);
                 if (set instanceof Collection) {
-                    Set<String> ids = new HashSet<String>();
+                    Matcher matcher = pattern.matcher("");
                     for (Object id : (Collection<?>) set) {
-                        ids.add(id.toString());
+                        if (matcher.reset(id.toString()).matches()) {
+                            return true;
+                        }
                     }
-                    return ids;
+                    return false;
                 }
             } catch (Throwable ignored) {
                 // try the next holder
             }
         }
-        return null;
+        return true;
     }
 
     /** Rejects an id (or {@code *} pattern) that no entry of the registry matches, so a typo is not an empty answer. */
-    void requireRegistered(String registry, String what, String idOrPattern) {
-        Set<String> ids = registryIds(registry);
-        if (ids == null) {
-            return;
-        }
+    Pattern requireRegistered(String registry, String what, String idOrPattern) {
         Pattern pattern = BlockSearch.glob(World.qualify(idOrPattern));
-        for (String id : ids) {
-            if (pattern.matcher(id).matches()) {
-                return;
-            }
+        if (!registered(registry, pattern)) {
+            throw new ProbeException("bad_request", "Unknown " + what + " \"" + idOrPattern + "\"");
         }
-        throw new ProbeException("bad_request", "Unknown " + what + " \"" + idOrPattern + "\"");
+        return pattern;
     }
 
     /** Fails with {@code dead} while the player is dead (the death screen is up until {@code respawn}). */

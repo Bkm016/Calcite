@@ -51,6 +51,8 @@ final class BlockTerrain {
         private final Method getBlockState;
         private final Method hasChunk;
         private final Map<Long, Boolean> chunks = new HashMap<Long, Boolean>();
+        private long lastChunk;
+        private Boolean lastLoaded;
 
         View(Object level) throws Exception {
             this.level = level;
@@ -82,16 +84,37 @@ final class BlockTerrain {
             return getBlockState.invoke(level, pos);
         }
 
+        /** Read consecutive states bottom up, sharing the chunk check and reflection arguments. */
+        boolean readColumn(int x, int y, int z, Object[] states) throws Exception {
+            if (!loaded(x >> 4, z >> 4)) {
+                return false;
+            }
+            Object[] xyz = {x, null, z};
+            Object[] at = {pos};
+            for (int i = 0; i < states.length; i++) {
+                xyz[1] = y + i;
+                setPos.invoke(pos, xyz);
+                states[i] = getBlockState.invoke(level, at);
+            }
+            return true;
+        }
+
         private boolean loaded(int cx, int cz) throws Exception {
             if (hasChunk == null) {
                 return true;
             }
             long key = (long) cx << 32 | (cz & 0xFFFFFFFFL);
+            // Most successive reads are in the same chunk. Avoid boxing the key for each block.
+            if (key == lastChunk && lastLoaded != null) {
+                return lastLoaded;
+            }
             Boolean loaded = chunks.get(key);
             if (loaded == null) {
                 loaded = Boolean.TRUE.equals(hasChunk.invoke(level, cx, cz));
                 chunks.put(key, loaded);
             }
+            lastChunk = key;
+            lastLoaded = loaded;
             return loaded;
         }
     }

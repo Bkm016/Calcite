@@ -21,7 +21,7 @@ final class Inventory implements Ops.Module {
 
     @Override
     public void register(Ops ops) {
-        ops.add("inventory", a -> game.withPlayer((mc, player) -> inventory(player)));
+        ops.add("inventory", a -> game.readWithPlayer((mc, player) -> inventory(player)));
         ops.add("item", a -> game.withPlayer((mc, player) -> item(mc, player, a.optInt("slot"), a.flag("inventory", true))));
         ops.add("select_slot", a -> selectSlot(a.integer("slot", -1)));
         ops.add("container", a -> container(a.millis("waitMs", 0)));

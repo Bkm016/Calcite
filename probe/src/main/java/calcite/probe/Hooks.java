@@ -146,6 +146,10 @@ final class Hooks {
                 (Consumer<Object>) this::handleFrameEnd,
                 (ToIntFunction<Object[]>) this::handleAdvanceTime,
                 (Runnable) this::handleBeforeGlfwCreateWindow,
+                (java.util.function.DoubleUnaryOperator) seconds -> {
+                    Game g = game;
+                    return g == null ? seconds : g.waitForReads(seconds);
+                },
         };
         HookBridge.install(handlers);
     }
@@ -600,6 +604,10 @@ final class Hooks {
     /** Builds internalClassName -> patch specs for every candidate mapping table. */
     static Map<String, List<BytecodePatcher.PatchSpec>> buildPatchPlan(List<Mappings> mappingsList, boolean headless) {
         Map<String, List<BytecodePatcher.PatchSpec>> plan = new HashMap<String, List<BytecodePatcher.PatchSpec>>();
+        addSpec(plan, "org/lwjgl/glfw/GLFW", new BytecodePatcher.PatchSpec(
+                "glfwWaitEventsTimeout", "(D)V", null,
+                BRIDGE_INTERNAL, "beforeGlfwWait", "(D)D",
+                BytecodePatcher.Kind.STATIC_DOUBLE_ARG));
         if (!headless) {
             addSpec(plan, "org/lwjgl/glfw/GLFW", new BytecodePatcher.PatchSpec(
                     "nglfwCreateWindow", "(IIJJJ)J", null,

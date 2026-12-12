@@ -2,8 +2,10 @@ package calcite.probe;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -46,7 +48,7 @@ final class Surroundings implements Ops.Module {
         final Map<String, Object> out = new LinkedHashMap<String, Object>();
         final List<int[]> marks = new ArrayList<int[]>();
         final Object[] captured = new Object[2];
-        game.withPlayer((mc, player) -> {
+        game.readWithPlayer((mc, player) -> {
             Object level = game.optGet(mc, "level");
             double[] pos = game.position(player);
             captured[0] = level;
@@ -93,9 +95,20 @@ final class Surroundings implements Ops.Module {
     /** Rows of map characters for the {@code size}×{@code size} columns from (x0, z0), relative to {@code feet}. */
     static char[][] relief(Terrain t, int x0, int z0, int size, double feet) {
         char[][] map = new char[size][size];
+        // The five candidate floors share headroom and support checks (feet - 4 through feet + 3).
+        int low = (int) Math.floor(feet) - 4;
+        Cell[] cells = new Cell[8];
+        Terrain cached = (x, y, z) -> {
+            int i = y - low;
+            if (cells[i] == null) {
+                cells[i] = t.cell(x, y, z);
+            }
+            return cells[i];
+        };
         for (int row = 0; row < size; row++) {
             for (int col = 0; col < size; col++) {
-                map[row][col] = column(t, x0 + col, z0 + row, feet);
+                Arrays.fill(cells, null);
+                map[row][col] = column(cached, x0 + col, z0 + row, feet);
             }
         }
         return map;
@@ -141,12 +154,26 @@ final class Surroundings implements Ops.Module {
     /** The kinds of blocks around the player's height, most common first, each with its nearest position. */
     private List<Map<String, Object>> blocks(BlockTerrain.View view, double[] pos, int radius) throws Exception {
         int px = (int) Math.floor(pos[0]), py = (int) Math.floor(pos[1]), pz = (int) Math.floor(pos[2]);
+        // Block states are shared. Resolve air and registry ids once per state, scoped to this scan.
+        Map<Object, String> ids = new IdentityHashMap<Object, String>();
         Map<String, int[]> found = new HashMap<String, int[]>(); // id → count, x, y, z, distance²
+        int low = py - 3;
+        Object[] states = new Object[8];
         for (int x = px - radius; x <= px + radius; x++) {
             for (int z = pz - radius; z <= pz + radius; z++) {
-                for (int y = py - 3; y <= py + 4; y++) {
-                    Object state = view.state(x, y, z);
-                    String id = state == null || game.isAir(state) ? null : world.blockId(state);
+                if (!view.readColumn(x, low, z, states)) {
+                    continue;
+                }
+                for (int i = 0; i < states.length; i++) {
+                    int y = low + i;
+                    Object state = states[i];
+                    if (state == null) {
+                        continue;
+                    }
+                    if (!ids.containsKey(state)) {
+                        ids.put(state, game.isAir(state) ? null : world.blockId(state));
+                    }
+                    String id = ids.get(state);
                     if (id == null) {
                         continue;
                     }
