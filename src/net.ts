@@ -197,17 +197,22 @@ async function get(url: string, opts: RequestOptions = {}): Promise<IncomingMess
   }
 }
 
-function retryable(err: unknown): boolean {
+function retryable(err: unknown, offlineFallback: boolean): boolean {
+  if (offlineFallback && err instanceof Error) {
+    // A cached response is available in network-isolated containers. Still retry HTTP errors as usual.
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENETUNREACH' || code === 'EHOSTUNREACH' || code === 'ENOTFOUND' || code === 'EAI_AGAIN') return false;
+  }
   return !(err instanceof HttpError) || err.status === 429 || err.status >= 500;
 }
 
 /** Runs a whole transfer with retries and exponential backoff on network errors, 429 and 5xx. */
-async function withRetries<T>(url: string, fn: () => Promise<T>, retries = 4): Promise<T> {
+async function withRetries<T>(url: string, fn: () => Promise<T>, { retries = 4, offlineFallback = false } = {}): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await fn();
     } catch (err) {
-      if (!retryable(err) || attempt >= retries) throw err;
+      if (!retryable(err, offlineFallback) || attempt >= retries) throw err;
       const delay = 1000 * 2 ** attempt;
       log.debug(`retry ${attempt + 1}/${retries} for ${url} in ${delay}ms: ${(err as Error).message}`);
       await new Promise((r) => setTimeout(r, delay));
@@ -224,12 +229,12 @@ async function readAll(res: IncomingMessage): Promise<Buffer> {
   return body;
 }
 
-export async function httpText(url: string): Promise<string> {
-  return withRetries(url, async () => (await readAll(await get(url))).toString('utf8'));
+export async function httpText(url: string, opts?: { offlineFallback?: boolean }): Promise<string> {
+  return withRetries(url, async () => (await readAll(await get(url))).toString('utf8'), opts);
 }
 
-export async function httpJson<T>(url: string): Promise<T> {
-  return JSON.parse(await httpText(url)) as T;
+export async function httpJson<T>(url: string, opts?: { offlineFallback?: boolean }): Promise<T> {
+  return JSON.parse(await httpText(url, opts)) as T;
 }
 
 export async function hashFile(file: string, algorithm: 'sha1' | 'sha256'): Promise<string> {

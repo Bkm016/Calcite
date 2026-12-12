@@ -1,6 +1,6 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { download, httpJson } from './net.js';
+import { download, hashFile, httpJson } from './net.js';
 import type { CalcitePaths } from './paths.js';
 
 export const MANIFEST_URL = 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json';
@@ -38,20 +38,26 @@ export interface VersionJson {
 
 const MANIFEST_TTL_MS = 10 * 60_000;
 
-export async function getManifest(paths: CalcitePaths, { refresh = false } = {}): Promise<Manifest> {
+export async function getManifest(paths: CalcitePaths, { refresh = false, pinnedId = '' } = {}): Promise<Manifest> {
   const file = join(paths.meta, 'version_manifest_v2.json');
+  let offlineFallback = false;
   if (!refresh) {
     try {
       const info = await stat(file);
-      if (Date.now() - info.mtimeMs < MANIFEST_TTL_MS) {
-        return JSON.parse(await readFile(file, 'utf8')) as Manifest;
+      const manifest = JSON.parse(await readFile(file, 'utf8')) as Manifest;
+      if (Date.now() - info.mtimeMs < MANIFEST_TTL_MS) return manifest;
+      // Only an installed, exact version with matching metadata can skip offline retry delays.
+      const pinned = pinnedId && manifest.versions.find((v) => v.id === pinnedId);
+      if (pinned) {
+        const json = join(paths.minecraft, 'versions', pinned.id, `${pinned.id}.json`);
+        offlineFallback = (await hashFile(json, 'sha1')) === pinned.sha1;
       }
     } catch {
       // fetch below
     }
   }
   try {
-    const manifest = await httpJson<Manifest>(MANIFEST_URL);
+    const manifest = await httpJson<Manifest>(MANIFEST_URL, { offlineFallback });
     await mkdir(paths.meta, { recursive: true });
     await writeFile(file, JSON.stringify(manifest));
     return manifest;
@@ -67,7 +73,7 @@ export async function getManifest(paths: CalcitePaths, { refresh = false } = {})
 
 /** Resolves "latest"/"release", "snapshot"/"latest-snapshot" or an exact id. */
 export async function resolveVersion(paths: CalcitePaths, spec: string): Promise<ManifestVersion> {
-  const manifest = await getManifest(paths);
+  const manifest = await getManifest(paths, { pinnedId: spec });
   let id = spec;
   if (spec === 'latest' || spec === 'release' || spec === 'latest-release') id = manifest.latest.release;
   if (spec === 'snapshot' || spec === 'latest-snapshot') id = manifest.latest.snapshot;
