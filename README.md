@@ -161,6 +161,7 @@ calcite launch play.example.com -V 1.21.11 -n Bot1
 | `-u, --username <name>` | 实例名 | 离线用户名 |
 | `-m, --microsoft [account]` | — | 使用已保存的微软账号（省略名称时使用主账号） |
 | `-r, --render <mode>` | macOS 交互模式 `always`，其余 `on-demand` | 渲染模式：`on-demand`、`always`、`off` |
+| `--headless-idle` | `false` | 配合 `--render off`，空闲时跳过游戏内部的世界绘制，减少服务器 CPU 占用 |
 | `--background` | `false` | 无人值守后台模式（隐藏 GLFW 窗口，macOS 额外禁用 Dock 图标并按需渲染） |
 | `--gpu <mode>` | `auto` | Linux GPU 加速：`auto`（自动探测，不可用或启动期失败时提示并回退软件渲染）、`off`（强制软件渲染）、指定设备（如 `/dev/dri/renderD128`、`/dev/dri/card0`、`egl0`、`0`、`nvidia`、`amd`、`intel`）或无头 Xorg 备选（`xorg`、`xorg:<设备>`、`xorg::<DISPLAY>`，需微软账号） |
 | `-l, --loader <loader>` | — | 模组加载器：`fabric`、`forge`、`neoforge`，可加 `@<版本>`，见[模组](#模组) |
@@ -175,6 +176,8 @@ calcite launch play.example.com -V 1.21.11 -n Bot1
 | `--no-reconnect` | — | 掉线或崩溃后不自动重连 |
 
 全局参数 `-v, --verbose` 用于输出调试日志。
+
+服务器上长时间挂机可用 `calcite launch <server> --render off --headless-idle`，Node.js 和 MCP 对应 `render: 'off', headlessIdle: true`。进入世界后，空闲时 `state.noRender` 为 `true`，准星按游戏刻更新。操作期间、打开界面、重载资源、等待渲染帧或有扩展订阅帧钩子、接管时钟时恢复绘制。探针无法识别界面字段的版本会保留原行为。依赖每帧绘制回调的模组建议保留默认设置。
 
 ### 微软正版账号
 

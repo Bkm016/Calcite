@@ -98,6 +98,8 @@ export interface ClientOptions {
    * and 'on-demand' elsewhere. Rendering needs a display (Linux: DISPLAY or Xvfb) and, with an offline account, Linux.
    */
   render?: RenderMode;
+  /** With render 'off', skip idle world drawing. Crosshair updates then follow game ticks instead of frames. */
+  headlessIdle?: boolean;
   /**
    * Unattended background mode (default false). On macOS, default mode shows a normal visible window that never steals
    * focus or keyboard/mouse from the user; setting {@code background: true} hides the GLFW window ({@code GLFW_VISIBLE=false}),

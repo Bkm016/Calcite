@@ -71,6 +71,15 @@ test('probeConfig lists numbered entries in order', () => {
   );
 });
 
+test('idle drawing suppression requires opt-in and explicit headless rendering', () => {
+  const base = { port: 1, token: 't', mappings: [], version: 'v', extensions: [], headless: true, render: 'off' };
+  assert.doesNotMatch(probeConfig(base), /headlessIdle/);
+  const idle = { ...base, headlessIdle: true };
+  assert.match(probeConfig(idle), /^headlessIdle=true$/m);
+  assert.doesNotMatch(probeConfig({ ...idle, headless: false }), /headlessIdle/);
+  assert.doesNotMatch(probeConfig({ ...idle, render: 'on-demand' }), /headlessIdle/);
+});
+
 test('hmcLaunchCommand', () => {
   const base = { versionId: '1.21.4', offline: false, headless: false, jvmArgs: ['-Xmx2G'], gameArgs: [] };
   assert.deepEqual(hmcLaunchCommand(base), ['launch', '1.21.4', '--jvm="-Xmx2G"']);

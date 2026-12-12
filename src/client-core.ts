@@ -267,6 +267,7 @@ export abstract class ClientCore extends EventEmitter<ClientEvents> {
         extensions: this.extensionJars,
         headless: this.headlessValue,
         render: this.render,
+        headlessIdle: this.options.headlessIdle,
         windowMode,
       },
       display: this.headlessValue ? undefined : { forceVirtual, gpu: effectiveGpu },

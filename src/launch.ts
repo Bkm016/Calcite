@@ -17,6 +17,7 @@ export interface ProbeSettings {
   extensions: string[];
   headless: boolean;
   render: RenderMode;
+  headlessIdle?: boolean;
   /** GLFW window mode: "visible" (non-focus-stealing macOS window), "background" (hidden window), or "default". */
   windowMode?: 'default' | 'visible' | 'background';
 }
@@ -31,6 +32,7 @@ export function probeConfig(s: ProbeSettings): string {
     ...s.extensions.map((jar, i) => `extensions.${i + 1}=${propValue(jar)}`),
     `headless=${s.headless}`,
     `render=${s.render === 'always' ? 'on' : 'off'}`,
+    ...(s.headless && s.render === 'off' && s.headlessIdle ? ['headlessIdle=true'] : []),
     ...(s.windowMode && s.windowMode !== 'default' ? [`windowMode=${s.windowMode}`] : []),
     'exitOnDisconnect=true',
     '',

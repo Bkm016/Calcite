@@ -63,10 +63,12 @@ final class Hooks {
     private volatile boolean installed;
     private volatile boolean frameHookActive;
     private volatile boolean clockHookActive;
+    private volatile Controls idleControls;
 
     // Render-thread-only state.
     private long frameIndex;
     private boolean lastFrameRendered;
+    private boolean skippedIdleFrame;
     private boolean clockInitialized;
     private boolean needsReanchor;
     private int seenClockGeneration;
@@ -245,6 +247,34 @@ final class Hooks {
 
     // ---------------------------------------------------------------- trampoline handlers (render thread)
 
+    void enableHeadlessIdle(Controls controls) {
+        Class<?> mc = game.requireMinecraft().getClass();
+        // Unknown overlay/screen layouts must keep drawing: loading screens advance inside render().
+        if (game.headless() && ref.field(mc, "overlay") != null && ref.field(mc, "screen") != null) {
+            idleControls = controls;
+        }
+    }
+
+    /** Only undo noRender when this hook set it. Observers and waiters need real rendered frames. */
+    private boolean idleFrame(Game g, Object mc, Controls controls, boolean noRender, boolean renderLevel) {
+        if (noRender && !skippedIdleFrame) {
+            return true;
+        }
+        boolean skip = renderLevel && startHooks.isEmpty() && endHooks.isEmpty() && waiters.isEmpty()
+                && topClockEntry == null && !controls.active() && g.idleForRendering()
+                && g.optGet(mc, "level") != null && g.optGet(mc, "player") != null
+                && g.optGet(mc, "overlay") == null && g.screen(mc) == null;
+        if (skip != noRender) {
+            try {
+                ref.setIfPresent(mc, "noRender", skip);
+            } catch (ReflectiveOperationException e) {
+                return noRender;
+            }
+        }
+        skippedIdleFrame = skip;
+        return skip;
+    }
+
     void handleFrameStart(Object mc, Boolean renderLevelObj) {
         boolean renderLevel = Boolean.TRUE.equals(renderLevelObj);
         boolean noRender = false;
@@ -253,6 +283,10 @@ final class Hooks {
             Object nr = g.optGet(mc, "noRender");
             if (nr instanceof Boolean) {
                 noRender = (Boolean) nr;
+                Controls controls = idleControls;
+                if (controls != null) {
+                    noRender = idleFrame(g, mc, controls, noRender, renderLevel);
+                }
             }
         }
         lastFrameRendered = renderLevel && !noRender;

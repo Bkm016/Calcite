@@ -42,6 +42,7 @@ interface LaunchOptions {
   username?: string;
   microsoft?: string | true;
   render?: RenderMode;
+  headlessIdle?: boolean;
   background: boolean;
   gpu: GpuMode;
   java?: string;
@@ -80,6 +81,7 @@ program
       'off',
     ]),
   )
+  .option('--headless-idle', 'skip idle world drawing with --render off (crosshair updates at tick rate)')
   .option('--background', 'unattended background mode (hides window on macOS, prefers Xvfb on Linux)', false)
   .option(
     '--gpu <mode>',
@@ -104,6 +106,7 @@ program
       world: o.world ? { name: o.world, gameMode: o.gameMode, seed: o.seed } : undefined,
       account,
       render: o.render,
+      headlessIdle: o.headlessIdle,
       background: o.background,
       gpu: o.gpu,
       javaPath: o.java,

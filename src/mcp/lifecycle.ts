@@ -51,6 +51,7 @@ export function registerLifecycleTools({ server, manager, paths, defaults }: Too
           .enum(['on-demand', 'always', 'off'])
           .optional()
           .describe('Renderer mode: "always" (default on macOS interactive), "on-demand" (default on Linux/Windows/background), or "off"'),
+        headlessIdle: z.boolean().optional().describe('With render "off", skip idle world drawing (crosshair updates at tick rate)'),
         background: z
           .boolean()
           .optional()
@@ -87,6 +88,7 @@ export function registerLifecycleTools({ server, manager, paths, defaults }: Too
         world: a.world,
         account,
         render: a.render ?? defaults.render,
+        headlessIdle: a.headlessIdle ?? defaults.headlessIdle,
         background: a.background ?? defaults.background,
         gpu: a.gpu ?? defaults.gpu,
         memory: a.memory ?? defaults.memory,

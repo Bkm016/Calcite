@@ -38,6 +38,7 @@ import calcite.probe.api.Handler;
  * {@code mappings.2}, ... (name tables to try in order: a mapping file in Mojang's format, or {@code official} for a
  * game running with official names; {@code mappings} is read when there are none), {@code headless} (true when
  * HeadlessMC replaced the renderer), {@code render} ({@code on}|{@code off}: initial world rendering),
+ * {@code headlessIdle} (opt in to skipping idle headless world draws),
  * {@code exitOnDisconnect}, {@code extensions.1}, {@code extensions.2}, ... (extension jars, see {@link Extensions}),
  * {@code version} (Minecraft version id).</p>
  *
@@ -314,8 +315,12 @@ public final class Probe {
         if (!jars.isEmpty()) {
             extensions.load(jars, gameLoader, new Base(g, ref));
         }
-        if ("off".equals(args.get("render")) && !g.headless()) {
-            r.setRender(false);
+        if ("off".equals(args.get("render"))) {
+            if (!g.headless()) {
+                r.setRender(false);
+            } else if ("true".equals(args.get("headlessIdle"))) {
+                hooks.enableHeadlessIdle(controls);
+            }
         }
         timer.scheduleAtFixedRate(guarded(() -> {
             r.enforceRender();
