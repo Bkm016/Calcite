@@ -7,7 +7,6 @@ import { createSystemGpuProbe, inspectLinuxGpuEnvironment } from './gpu.js';
 import { findJavaInstalls } from './java.js';
 import { setLogLevel } from './log.js';
 import { getManifest } from './mojang.js';
-import { runMcpStdio } from './mcp/index.js';
 import { resolvePaths } from './paths.js';
 import { detectAvailableEncoders } from './recorder.js';
 import { runRepl } from './repl.js';
@@ -309,6 +308,8 @@ program
   .option('--memory <size>', 'default max heap')
   .option('--ext <jar>', 'probe extension jar or URL loaded into every client (repeatable)', collect, [])
   .action(async (o: { render?: RenderMode; background?: boolean; gpu?: GpuMode; memory?: string; ext: string[] }) => {
+    // Load the SDK and tool schemas only for the MCP server.
+    const { runMcpStdio } = await import('./mcp/index.js');
     // stdout belongs to the protocol; logs go to stderr
     await runMcpStdio({
       defaults: { render: o.render, background: o.background, gpu: o.gpu, memory: o.memory, extensions: o.ext.length ? o.ext : undefined },

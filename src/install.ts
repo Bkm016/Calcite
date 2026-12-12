@@ -3,7 +3,7 @@ import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureHmc, hmcJavaHome, hmcListEntry, hmcQuote, hmcVersionArgs, runHmc, writeHmcProfile } from './hmc.js';
-import { ensureJava, ensureLauncherJava, type JavaInstall } from './java.js';
+import { ensureJava, ensureLauncherJava, findJavaInstalls, type JavaInstall } from './java.js';
 import { findLoader, formatLoader, parseLoader, type InstalledLoader, type LoaderSpec } from './loaders.js';
 import { withLock } from './lock.js';
 import { ensureClientJar, getVersionJson, requiredJavaMajor, resolveVersion, type VersionJson } from './mojang.js';
@@ -95,12 +95,20 @@ export async function prepareGame(paths: CalcitePaths, opts: PrepareOptions): Pr
       `${spec.kind} for Minecraft ${json.id} needs Java ${required}, which cannot run headless; use render "on-demand"`,
     );
   }
-  const java = await ensureJava(paths, opts.headless && required < 9 ? HEADLESS_MIN_JAVA : required, {
-    javaPath: opts.javaPath,
-    allowDownload: opts.allowJavaDownload,
-    exact: modded,
-  });
-  const launcherJava = await ensureLauncherJava(paths, { allowDownload: opts.allowJavaDownload });
+  // Probing starts a JVM per candidate. Share one discovery pass within this launch only.
+  const installs = opts.javaPath ? undefined : await findJavaInstalls(paths);
+  const java = await ensureJava(
+    paths,
+    opts.headless && required < 9 ? HEADLESS_MIN_JAVA : required,
+    { javaPath: opts.javaPath, allowDownload: opts.allowJavaDownload, exact: modded },
+    installs,
+  );
+  // A newly downloaded game JVM can also be the best launcher JVM. Rediscover in that case.
+  const launcherJava = await ensureLauncherJava(
+    paths,
+    { allowDownload: opts.allowJavaDownload },
+    installs?.includes(java) ? installs : undefined,
+  );
   const hmcJar = await ensureHmc(paths);
   const loader = spec ? await ensureLoader(paths, json, spec, { java, launcherJava, hmcJar, onLine: opts.onLine }) : undefined;
   const names = await resolveNames(paths, json, clientJar, loader);

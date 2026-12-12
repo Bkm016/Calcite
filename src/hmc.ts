@@ -90,6 +90,8 @@ export interface HmcRun {
 
 export interface HmcRunOptions {
   javaPath: string;
+  /** JVM options for the launcher only, never forwarded to the game. */
+  launcherArgs?: string[];
   hmcJar: string;
   /** HeadlessMC files location (config, accounts, caches) of this run. */
   location: string;
@@ -162,7 +164,13 @@ export function runHmc(opts: HmcRunOptions): HmcRun {
     ...javaProxyProps(),
     ...opts.props,
   };
-  const javaArgs = [...Object.entries(props).map(([k, v]) => `-D${k}=${v}`), '-jar', opts.hmcJar, ...opts.command];
+  const javaArgs = [
+    ...(opts.launcherArgs ?? []),
+    ...Object.entries(props).map(([k, v]) => `-D${k}=${v}`),
+    '-jar',
+    opts.hmcJar,
+    ...opts.command,
+  ];
   const [execBin, execArgs] = opts.commandPrefix?.length
     ? [opts.commandPrefix[0], [...opts.commandPrefix.slice(1), opts.javaPath, ...javaArgs]]
     : [opts.javaPath, javaArgs];

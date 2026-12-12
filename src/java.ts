@@ -18,6 +18,8 @@ export interface JavaInstall {
   major: number;
   /** Full version string. */
   version: string;
+  /** VM implementation, for launcher flags specific to HotSpot. */
+  vmName?: string;
 }
 
 const EXE = process.platform === 'win32' ? 'java.exe' : 'java';
@@ -39,8 +41,9 @@ async function probeJava(path: string): Promise<JavaInstall | null> {
     delete env.JAVA_TOOL_OPTIONS;
     delete env._JAVA_OPTIONS;
     const { stdout, stderr } = await execFileAsync(path, ['-XshowSettings:properties', '-version'], { timeout: 20_000, env });
-    const parsed = parseJavaSettings(`${stdout}\n${stderr}`);
-    return parsed ? { path, ...parsed } : null;
+    const output = `${stdout}\n${stderr}`;
+    const parsed = parseJavaSettings(output);
+    return parsed ? { path, ...parsed, vmName: /java\.vm\.name = (.+)/.exec(output)?.[1].trim() } : null;
   } catch {
     return null;
   }
@@ -215,14 +218,19 @@ export interface EnsureJavaOptions {
   exact?: boolean;
 }
 
-export async function ensureJava(paths: CalcitePaths, major: number, opts: EnsureJavaOptions = {}): Promise<JavaInstall> {
+export async function ensureJava(
+  paths: CalcitePaths,
+  major: number,
+  opts: EnsureJavaOptions = {},
+  installs?: JavaInstall[],
+): Promise<JavaInstall> {
   if (opts.javaPath) {
     const j = await probeJava(opts.javaPath);
     if (!j) throw new Error(`Not a working java executable: ${opts.javaPath}`);
     return j;
   }
-  const installs = await findJavaInstalls(paths);
-  const picked = opts.exact ? installs.find((j) => j.major === major) : pickJava(installs, major);
+  const available = installs ?? (await findJavaInstalls(paths));
+  const picked = opts.exact ? available.find((j) => j.major === major) : pickJava(available, major);
   if (picked) return picked;
   if (opts.allowDownload === false) {
     throw new Error(`Java ${major}${opts.exact ? '' : ' or newer'} is required but not installed (automatic download disabled)`);
@@ -234,8 +242,12 @@ export async function ensureJava(paths: CalcitePaths, major: number, opts: Ensur
 export const LAUNCHER_JAVA_MAJOR = 25;
 
 /** A runtime for HeadlessMC itself (Java 25+); prefers an installed one, downloads Java 25 otherwise. */
-export async function ensureLauncherJava(paths: CalcitePaths, opts: { allowDownload?: boolean } = {}): Promise<JavaInstall> {
-  const picked = pickJava(await findJavaInstalls(paths), LAUNCHER_JAVA_MAJOR);
+export async function ensureLauncherJava(
+  paths: CalcitePaths,
+  opts: { allowDownload?: boolean } = {},
+  installs?: JavaInstall[],
+): Promise<JavaInstall> {
+  const picked = pickJava(installs ?? (await findJavaInstalls(paths)), LAUNCHER_JAVA_MAJOR);
   if (picked) return picked;
   if (opts.allowDownload === false) {
     throw new Error(`HeadlessMC needs Java ${LAUNCHER_JAVA_MAJOR} or newer, which is not installed (automatic download disabled)`);

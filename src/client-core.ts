@@ -360,8 +360,17 @@ export abstract class ClientCore extends EventEmitter<ClientEvents> {
     this.setPhase('starting');
     this.joinRequested = false;
     this.startedAt = Date.now();
+    // After startup HeadlessMC mostly forwards logs. Avoid higher-tier JIT work in this resident JVM.
+    const leanLauncher =
+      this.headlessValue &&
+      process.platform === 'linux' &&
+      /^(OpenJDK|Java HotSpot\(TM\)) 64-Bit Server VM$/.test(game.launcherJava.vmName ?? '') &&
+      !process.env.JAVA_TOOL_OPTIONS &&
+      !process.env.JDK_JAVA_OPTIONS &&
+      !process.env._JAVA_OPTIONS;
     this.spawn(run, {
       javaPath: game.launcherJava.path,
+      launcherArgs: leanLauncher ? ['-XX:TieredStopAtLevel=1'] : undefined,
       hmcJar: game.hmcJar,
       location,
       props,
@@ -588,7 +597,19 @@ export abstract class ClientCore extends EventEmitter<ClientEvents> {
       if (phase === 'disconnected' && reconnectLimit(this.options.reconnect) === 0)
         throw new CalciteError('disconnected', this.lastError ?? 'Disconnected');
       if (Date.now() > deadline) throw new CalciteError('start_timeout', `Client did not start within ${timeoutMs}ms (phase ${phase})`);
-      await sleep(250);
+      // Wake on the probe's own transitions instead of rounding startup up to another polling interval.
+      await new Promise<void>((resolve) => {
+        const wake = () => {
+          clearTimeout(timer);
+          this.off('phase', wake);
+          this.off('state', wake);
+          resolve();
+        };
+        // A direct state() call can refresh lastState without emitting an event. Keep the old fallback.
+        const timer = setTimeout(wake, 250);
+        this.once('phase', wake);
+        if (!this.server && !this.world) this.once('state', wake);
+      });
     }
   }
 
