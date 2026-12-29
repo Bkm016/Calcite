@@ -474,6 +474,23 @@ public final class Game {
         return s != null ? s.toString() : component.toString();
     }
 
+    /** Override only the live limiter. Never change options.txt or the user's saved preference. */
+    AutoCloseable unlimitFrames(Object mc) {
+        Object tracker = optCall(mc, "getFramerateLimitTracker");
+        Object previous = optGet(tracker, "framerateLimit");
+        if (!(previous instanceof Integer)) return null; // Older renderers have no tracker.
+        try {
+            ref.call(tracker, "setFramerateLimit", 260);
+            return () -> {
+                if (Integer.valueOf(260).equals(optGet(tracker, "framerateLimit"))) {
+                    ref.call(tracker, "setFramerateLimit", previous);
+                }
+            };
+        } catch (ReflectiveOperationException ignored) {
+            return null;
+        }
+    }
+
     /** Field value by official name, or null when missing. */
     Object optGet(Object target, String field) {
         if (target == null) {

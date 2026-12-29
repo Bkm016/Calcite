@@ -206,6 +206,8 @@ export async function executeStoryboard(
     cursor: opts.cursor ?? sb.cursor,
     fullScreen: opts.fullScreen ?? sb.fullScreen,
     ...(opts.backend !== undefined || sb.backend !== undefined ? { backend: opts.backend ?? sb.backend } : {}),
+    ...(opts.pace !== undefined || sb.pace !== undefined ? { pace: opts.pace ?? sb.pace } : {}),
+    ...(opts.threads !== undefined || sb.threads !== undefined ? { threads: opts.threads ?? sb.threads } : {}),
     ...(opts.clock !== undefined || sb.clock !== undefined ? { clock: opts.clock ?? sb.clock } : {}),
     ...(opts.codec !== undefined || sb.codec !== undefined ? { codec: opts.codec ?? sb.codec } : {}),
     ...(opts.width !== undefined || sb.width !== undefined ? { width: opts.width ?? sb.width } : {}),

@@ -112,6 +112,8 @@ export function registerObserveTools({ server, manager }: ToolContext): void {
     .describe(
       'Recording clock: "realtime" (wall-clock sampling, default) or "fixed" (deterministic 1/fps client timestep; zero dropped/duplicate frames, does not affect server)',
     );
+  const recordPace = z.boolean().optional().describe('Keep fixed recordings in real time. Set false for offline playback.');
+  const recordThreads = z.number().int().min(1).max(128).optional().describe('Software encoding threads');
   const recordCodec = z
     .enum(['auto', 'h264', 'hevc', 'h264_videotoolbox', 'hevc_videotoolbox', 'libx264', 'libx265'])
     .optional()
@@ -143,6 +145,8 @@ export function registerObserveTools({ server, manager }: ToolContext): void {
           .describe('Quality 0-51, lower is sharper (mapped to VideoToolbox -q:v on macOS; default 20)'),
         backend: recordBackend,
         clock: recordClock,
+        pace: recordPace,
+        threads: recordThreads,
         codec: recordCodec,
         width: recordWidth,
         height: recordHeight,
@@ -184,6 +188,8 @@ export function registerObserveTools({ server, manager }: ToolContext): void {
         crf: z.number().int().min(0).max(51).optional().describe('Quality 0-51, lower is sharper (default 20)'),
         backend: recordBackend,
         clock: recordClock,
+        pace: recordPace,
+        threads: recordThreads,
         codec: recordCodec,
         width: recordWidth,
         height: recordHeight,
@@ -214,6 +220,8 @@ export function registerObserveTools({ server, manager }: ToolContext): void {
         crf: z.number().int().min(0).max(51).optional().describe('Override quality (0-51)'),
         backend: recordBackend,
         clock: recordClock,
+        pace: recordPace,
+        threads: recordThreads,
         codec: recordCodec,
         width: recordWidth,
         height: recordHeight,

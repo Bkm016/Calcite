@@ -600,6 +600,8 @@ export interface Storyboard {
   fullScreen?: boolean;
   backend?: RecordingBackend;
   clock?: RecordingClock;
+  pace?: boolean;
+  threads?: number;
   codec?: RecordingCodec;
   width?: number;
   height?: number;
@@ -624,6 +626,8 @@ export interface StoryboardRunOptions {
   fullScreen?: boolean;
   backend?: RecordingBackend;
   clock?: RecordingClock;
+  pace?: boolean;
+  threads?: number;
   codec?: RecordingCodec;
   width?: number;
   height?: number;
@@ -653,6 +657,8 @@ export interface RecordOptions {
   fullScreen?: boolean;
   /** Optional libx264/libx265 preset override (default: "ultrafast" for >= 45fps, else "veryfast"). */
   preset?: string;
+  /** Software encoder thread budget (default 4). */
+  threads?: number;
   /** Milliseconds to wait after enabling on-demand rendering before capturing (default 250). */
   warmupMs?: number;
   /** Capture backend: "auto" (Linux realtime -> x11grab; macOS/Windows/fixed -> framebuffer), "framebuffer", or "x11grab". */
@@ -703,6 +709,10 @@ export interface RecordingResult {
   clock?: RecordingClock;
   encoder?: string;
   droppedFrames?: number;
+  firstVirtualTimeNanos?: string;
+  lastVirtualTimeNanos?: string;
+  frameStartLead?: number;
+  limiterChanged?: boolean;
 }
 
 export interface ClientStatus {

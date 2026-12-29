@@ -380,6 +380,9 @@ test('VideoRecorder drives framebuffer backend in realtime and fixed-clip modes'
         capturedFrames: 60,
         writtenFrames: 60,
         droppedFrames: isFixed ? 0 : 1,
+        ...(isFixed
+          ? { firstVirtualTimeNanos: '9820000000000001', lastVirtualTimeNanos: '9820000983333334', frameStartLead: 1, limiterChanged: true }
+          : {}),
         clock: isFixed ? 'fixed' : 'realtime',
         fps: 60,
         width: isFixed ? 1280 : 1708,
@@ -414,13 +417,18 @@ test('VideoRecorder drives framebuffer backend in realtime and fixed-clip modes'
   // 2) Fixed-timestep clip with render initially off -> enables render, requests maxFrames, restores render
   renderDisabled = true;
   nextScript = fakeFixed;
-  const fixedResult = await recorder.recordFixedClip(1000, { output: outFixed, fps: 60, width: 1280, height: 720 });
+  const fixedResult = await recorder.recordFixedClip(1000, { output: outFixed, fps: 60, width: 1280, height: 720, pace: false });
   assert.equal(fixedResult.backend, 'framebuffer');
   assert.equal(fixedResult.clock, 'fixed');
   assert.equal(fixedResult.frames, 60);
   const fixedStart = probeCalls.filter((c) => c[0] === 'start')[1][1];
   assert.equal(fixedStart.clock, 'fixed');
   assert.equal(fixedStart.maxFrames, 60);
+  assert.equal(fixedStart.pace, false);
+  assert.equal(fixedResult.firstVirtualTimeNanos, '9820000000000001');
+  assert.equal(fixedResult.lastVirtualTimeNanos, '9820000983333334');
+  assert.equal(fixedResult.frameStartLead, 1);
+  assert.equal(fixedResult.limiterChanged, true);
   assert.equal(fixedStart.width, 1280);
   assert.equal(fixedStart.height, 720);
   assert.deepEqual(renderCalls, [true, false]);
@@ -553,4 +561,21 @@ test('VideoRecorder rejects failed/short fixed clips, serializes concurrent star
   await crashThenOk.stop();
   assert.equal(renderOff3, true, 'render must be restored to off after second session stops');
   assert.deepEqual(renderCalls3, [true, false]);
+});
+
+test('framebuffer honors an explicit x264 thread budget and rejects invalid budgets before starting', async () => {
+  const args = buildFramebufferFfmpegArgs({
+    width: 1920,
+    height: 1080,
+    port: 5555,
+    clock: 'fixed',
+    encoder: 'libx264',
+    fps: 60,
+    threads: 10,
+    crf: 13,
+    output: 'test.mp4',
+  });
+  assert.equal(args[args.indexOf('-threads') + 1], '10');
+  const recorder = new VideoRecorder({ gameDir: '.', isHeadless: () => false });
+  await assert.rejects(recorder.start({ threads: -1 }), /threads must/);
 });

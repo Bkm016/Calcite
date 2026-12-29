@@ -77,6 +77,28 @@ class GameTest {
         }
     }
 
+    public static final class Tracker {
+        public int framerateLimit = 30;
+        public Tracker getFramerateLimitTracker() { return this; }
+        public void setFramerateLimit(int value) { framerateLimit = value; }
+    }
+
+    @Test
+    void offlineLimiterRestoresOnlyItsOwnChange() throws Exception {
+        Tracker tracker = new Tracker();
+        try (AutoCloseable restore = game.unlimitFrames(tracker)) {
+            assertNotNull(restore);
+            assertEquals(260, tracker.framerateLimit);
+        }
+        assertEquals(30, tracker.framerateLimit);
+        try (AutoCloseable restore = game.unlimitFrames(tracker)) {
+            assertNotNull(restore);
+            tracker.setFramerateLimit(120);
+        }
+        assertEquals(120, tracker.framerateLimit);
+        assertNull(game.unlimitFrames(new Object()));
+    }
+
     private Client attachClient() throws Exception {
         Client mc = new Client();
         Field instance = Game.class.getDeclaredField("minecraft");

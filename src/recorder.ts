@@ -223,6 +223,7 @@ export function buildFfmpegArgs(params: {
   crf: number;
   cursor: boolean;
   preset?: string;
+  threads?: number;
 }): string[] {
   // Use ultrafast + capped threads at high frame rates so encoding does not starve llvmpipe software GL.
   const preset = params.preset ?? (params.fps >= 45 ? 'ultrafast' : 'veryfast');
@@ -246,7 +247,7 @@ export function buildFfmpegArgs(params: {
     '-preset',
     preset,
     '-threads',
-    '4',
+    String(params.threads ?? 4),
     '-crf',
     String(params.crf),
     '-pix_fmt',
@@ -268,6 +269,7 @@ export function buildFramebufferFfmpegArgs(params: {
   encoder: string;
   clock: RecordingClock;
   preset?: string;
+  threads?: number;
 }): string[] {
   const args: string[] = [
     '-y',
@@ -303,10 +305,20 @@ export function buildFramebufferFfmpegArgs(params: {
     args.push('-pix_fmt', 'yuv420p', '-color_range', 'tv');
   } else if (params.encoder === 'libx265') {
     const preset = params.preset ?? (params.fps >= 45 ? 'ultrafast' : 'veryfast');
-    args.push('-preset', preset, '-crf', String(params.crf), '-tag:v', 'hvc1', '-pix_fmt', 'yuv420p');
+    args.push(
+      '-preset',
+      preset,
+      ...(params.threads ? ['-threads', String(params.threads)] : []),
+      '-crf',
+      String(params.crf),
+      '-tag:v',
+      'hvc1',
+      '-pix_fmt',
+      'yuv420p',
+    );
   } else {
     const preset = params.preset ?? (params.fps >= 45 ? 'ultrafast' : 'veryfast');
-    args.push('-preset', preset, '-threads', '4', '-crf', String(params.crf), '-pix_fmt', 'yuv420p');
+    args.push('-preset', preset, '-threads', String(params.threads ?? 4), '-crf', String(params.crf), '-pix_fmt', 'yuv420p');
   }
 
   args.push('-movflags', '+faststart', params.output);
@@ -425,6 +437,10 @@ export interface ProbeRecordStartResult {
 }
 
 export interface ProbeRecordStopResult {
+  firstVirtualTimeNanos?: string;
+  lastVirtualTimeNanos?: string;
+  frameStartLead?: number;
+  limiterChanged?: boolean;
   capturedFrames: number;
   writtenFrames: number;
   droppedFrames: number;
@@ -484,6 +500,7 @@ interface ValidatedRecordOptions {
   cursor: boolean;
   fullScreen: boolean;
   preset?: string;
+  threads?: number;
   warmupMs: number;
   backend: RecordingBackend;
   clock: RecordingClock;
@@ -511,6 +528,10 @@ function validateRecordOptions(opts: RecordOptions): ValidatedRecordOptions {
   if (!VALID_BACKENDS.has(backend)) {
     throw new CalciteError('bad_request', `backend must be "auto", "framebuffer" or "x11grab" (got ${backend})`);
   }
+  if (opts.threads !== undefined && (!Number.isInteger(opts.threads) || opts.threads < 1 || opts.threads > 128)) {
+    throw new CalciteError('bad_request', 'threads must be an integer between 1 and 128');
+  }
+  if (opts.pace !== undefined && typeof opts.pace !== 'boolean') throw new CalciteError('bad_request', 'pace must be boolean');
   const clock = opts.clock ?? 'realtime';
   if (!VALID_CLOCKS.has(clock)) {
     throw new CalciteError('bad_request', `clock must be "realtime" or "fixed" (got ${clock})`);
@@ -536,6 +557,7 @@ function validateRecordOptions(opts: RecordOptions): ValidatedRecordOptions {
     cursor: opts.cursor ?? true,
     fullScreen: opts.fullScreen ?? false,
     preset: opts.preset,
+    threads: opts.threads,
     warmupMs,
     backend,
     clock,
@@ -687,6 +709,7 @@ export class VideoRecorder {
       crf: parsed.crf,
       cursor: parsed.cursor,
       preset: parsed.preset,
+      threads: parsed.threads,
     });
     const env = { ...process.env, DISPLAY: display };
     const session = await this.spawnFfmpeg(ffmpeg, args, env, {
@@ -757,6 +780,7 @@ export class VideoRecorder {
         encoder,
         clock: parsed.clock,
         preset: parsed.preset,
+        threads: parsed.threads,
       });
 
       const region: RecordingRegion = {
@@ -955,6 +979,14 @@ export class VideoRecorder {
         ...(meta.height !== undefined ? { height: meta.height } : {}),
         bytes: meta.bytes,
         ...(probeSummary !== undefined ? { droppedFrames: probeSummary.droppedFrames } : {}),
+        ...(probeSummary?.firstVirtualTimeNanos !== undefined
+          ? {
+              firstVirtualTimeNanos: probeSummary.firstVirtualTimeNanos,
+              lastVirtualTimeNanos: probeSummary.lastVirtualTimeNanos,
+              frameStartLead: probeSummary.frameStartLead,
+              limiterChanged: probeSummary.limiterChanged,
+            }
+          : {}),
       };
       log.info(
         `recording stopped [${session.backend}/${session.clock}] (${result.path}, ${result.durationMs}ms, ${result.bytes ?? 0} bytes)`,

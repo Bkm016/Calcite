@@ -354,6 +354,12 @@ final class FramebufferRecorder implements Ops.Module {
 
         private AutoCloseable frameHookHandle;
         private AutoCloseable clockHookHandle;
+        private AutoCloseable startHookHandle;
+        private volatile AutoCloseable limiter;
+        private long firstVirtualNanos = -1L;
+        private long lastVirtualNanos = -1L;
+        private int leadFrames = -1;
+        private boolean limiterChanged;
 
         // Render-thread-only state.
         private boolean glInitialized;
@@ -423,6 +429,12 @@ final class FramebufferRecorder implements Ops.Module {
 
         void start() {
             if (fixedClock) {
+                // Frame-start extensions see the clock before advanceTime. Measure the actual lead.
+                startHookHandle = hooks.onFrameStart(ctx -> {
+                    if (armed && ctx.rendered() && ctx.virtualTimeNanos() >= 0 && leadFrames < 0) {
+                        leadFrames = capturedFrames.get();
+                    }
+                });
                 clockHookHandle = hooks.hookClock(new ClockHook() {
                     @Override
                     public double deltaSeconds(long realTimeMillis, boolean advanceGameTime) {
@@ -431,6 +443,10 @@ final class FramebufferRecorder implements Ops.Module {
                         }
                         if (maxFrames > 0 && capturedFrames.get() >= maxFrames) {
                             return -1.0;
+                        }
+                        if (!pace && capturedFrames.get() == 0 && limiter == null) {
+                            limiter = game.unlimitFrames(mc);
+                            limiterChanged = limiter != null;
                         }
                         stepPendingForFrame = true;
                         return fixedStepSeconds;
@@ -509,6 +525,10 @@ final class FramebufferRecorder implements Ops.Module {
                 return;
             }
 
+            if (fixedClock) {
+                lastVirtualNanos = ctx.virtualTimeNanos();
+                if (firstVirtualNanos < 0) firstVirtualNanos = lastVirtualNanos;
+            }
             int total = capturedFrames.incrementAndGet();
             if (maxFrames > 0 && total >= maxFrames) {
                 stopping = true;
@@ -853,6 +873,31 @@ final class FramebufferRecorder implements Ops.Module {
         }
 
         private void closeHandles() {
+            final AutoCloseable restore;
+            synchronized (this) {
+                restore = limiter;
+                limiter = null;
+                detachHooks();
+            }
+            // Never wait for the render thread with the cleanup monitor held.
+            if (restore != null) {
+                try {
+                    game.onGameThread(() -> { restore.close(); return null; }, Game.TIMEOUT_MS);
+                } catch (Exception e) {
+                    error = "FPS limiter restoration failed: " + e.getMessage();
+                }
+            }
+        }
+
+        private void detachHooks() {
+            if (startHookHandle != null) {
+                try {
+                    startHookHandle.close();
+                } catch (Exception ignored) {
+                    // Hook removal is idempotent.
+                }
+                startHookHandle = null;
+            }
             AutoCloseable ch = clockHookHandle;
             clockHookHandle = null;
             if (ch != null) {
@@ -1020,6 +1065,13 @@ final class FramebufferRecorder implements Ops.Module {
             m.put("scaleFactor", scaleFactor);
             m.put("fps", fps);
             m.put("clock", fixedClock ? "fixed" : "realtime");
+            if (fixedClock) {
+                // Decimal strings preserve nanoseconds beyond JavaScript's safe integer range.
+                m.put("firstVirtualTimeNanos", Long.toString(firstVirtualNanos));
+                m.put("lastVirtualTimeNanos", Long.toString(lastVirtualNanos));
+                m.put("frameStartLead", leadFrames);
+                m.put("limiterChanged", limiterChanged);
+            }
             m.put("capturedFrames", capturedFrames.get());
             m.put("writtenFrames", writtenFrames.get());
             m.put("droppedFrames", droppedFrames.get());
