@@ -28,7 +28,7 @@ final class Render implements Ops.Module {
             }
             setRender(a.flag("enabled", false));
         });
-        ops.add("screenshot", a -> screenshot(a.str("name"), a.integer("settleFrames", 3), a.millis("timeoutMs", 20000)));
+        ops.add("screenshot", a -> screenshot(a.str("name"), a.integer("settleFrames", 3), a.flag("waitSections", true), a.millis("timeoutMs", 20000)));
     }
 
     /** Sets whether the world is rendered; enforced continuously by {@link #enforceRender()}. */
@@ -71,7 +71,7 @@ final class Render implements Ops.Module {
      * Renders a few frames (if rendering is normally off) and saves a screenshot through the game's own
      * screenshot code. Returns the absolute path of the PNG.
      */
-    String screenshot(final String fileName, int settleFrames, long timeoutMs) throws Exception {
+    String screenshot(final String fileName, int settleFrames, boolean checkSections, long timeoutMs) throws Exception {
         if (game.headless()) {
             throw new ProbeException("headless", "The client runs without a renderer (headless); screenshots need a display");
         }
@@ -80,8 +80,8 @@ final class Render implements Ops.Module {
         wantNoRender = false;
         enforceRender();
         try {
-            waitFrames(mc, Math.max(2, settleFrames), timeoutMs);
-            if (waitSections(mc, Math.min(5000, timeoutMs / 2))) {
+            waitFrames(mc, Math.max(1, settleFrames), timeoutMs);
+            if (checkSections && waitSections(mc, Math.min(5000, timeoutMs / 2))) {
                 waitFrames(mc, 2, timeoutMs);
             }
             final File gameDir = (File) ref.get(mc, "gameDirectory");

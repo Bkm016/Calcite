@@ -1,4 +1,6 @@
-import { readFile, rm } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { copyFile, mkdir, rename, readFile, rm } from 'node:fs/promises';
 import { ClientCore, sleep } from './client-core.js';
 import { ProbeError } from './probe-server.js';
 import { VideoRecorder, type ProbeRecordStartResult, type ProbeRecordStopResult } from './recorder.js';
@@ -289,7 +291,7 @@ export class Client extends ClientCore {
   }
 
   /** Takes a screenshot and returns the PNG. With {@code keep} the file stays in the game's screenshots folder. */
-  async screenshot({ keep = false } = {}): Promise<{ path?: string; png: Buffer }> {
+  async screenshot({ keep = false, settleFrames = 3, waitSections = true } = {}): Promise<{ path?: string; png: Buffer }> {
     if (this.headless) {
       throw new CalciteError(
         'headless',
@@ -298,12 +300,32 @@ export class Client extends ClientCore {
           : 'Screenshots need a renderer: offline accounts can only render on Linux (Xvfb); use a Microsoft account on Windows/macOS',
       );
     }
-    const name = `calcite-${Date.now()}.png`;
-    const path = await this.requireProbe().request<string>('screenshot', { name, settleFrames: 3, timeoutMs: 30_000 }, 45_000);
+    const path = await this.captureFile(settleFrames, waitSections);
     const png = await readFile(path);
     if (keep) return { path, png };
     await rm(path, { force: true });
     return { png };
+  }
+
+  private captureFile(settleFrames: number, waitSections: boolean) {
+    return this.requireProbe().request<string>(
+      'screenshot',
+      { name: `calcite-${randomUUID()}.png`, settleFrames, waitSections, timeoutMs: 30_000 },
+      45_000,
+    );
+  }
+
+  /** Save a native screenshot without loading its PNG into JS. Skip settling only on a stable stage. */
+  async screenshotTo(file: string, { settleFrames = 3, waitSections = true } = {}): Promise<void> {
+    await mkdir(dirname(file), { recursive: true });
+    const path = await this.captureFile(settleFrames, waitSections);
+    try {
+      await rename(path, file);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e;
+      await copyFile(path, file);
+      await rm(path);
+    }
   }
 
   private recorderInstance: VideoRecorder | null = null;
