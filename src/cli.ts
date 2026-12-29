@@ -47,6 +47,9 @@ interface LaunchOptions {
   gpu: GpuMode;
   java?: string;
   javaDownload: boolean;
+  processors?: number;
+  pace: boolean;
+  threads?: number;
   memory: string;
   reconnect: boolean;
 }
@@ -90,6 +93,9 @@ program
   )
   .option('--java <path>', 'java executable to use')
   .option('--no-java-download', 'never download a Java runtime')
+  .option('--processors <count>', 'limit JVM active processors for shared hosts', positiveInt)
+  .option('--no-pace', 'run fixed-clock recordings at full speed (offline)')
+  .option('--threads <count>', 'default software encoding threads for :record', positiveInt)
   .option('--memory <size>', 'max heap, e.g. 2G', '2G')
   .option('--no-reconnect', 'do not rejoin after a disconnect or crash')
   .action(async (server: string | undefined, o: LaunchOptions) => {
@@ -112,6 +118,7 @@ program
       javaPath: o.java,
       allowJavaDownload: o.javaDownload,
       memory: o.memory,
+      jvmArgs: o.processors ? [`-XX:ActiveProcessorCount=${o.processors}`] : undefined,
       reconnect: o.reconnect,
     });
     client.on('phase', (p) => process.stderr.write(`[${p}]\n`));
@@ -145,7 +152,7 @@ program
       await client.stop();
       fail(err);
     }
-    await runRepl(client);
+    await runRepl(client, { ...(o.pace ? {} : { pace: false }), ...(o.threads ? { threads: o.threads } : {}) });
     await stop();
   });
 
@@ -308,14 +315,22 @@ program
   .addOption(new Option('-r, --render <mode>', 'default renderer mode').choices(['on-demand', 'always', 'off']))
   .option('--background', 'default unattended background mode for launched clients')
   .option('--gpu <mode>', 'default Linux GPU rendering mode (auto, off, or device)')
+  .option('--processors <count>', 'limit JVM active processors for shared hosts', positiveInt)
   .option('--memory <size>', 'default max heap')
   .option('--ext <jar>', 'probe extension jar or URL loaded into every client (repeatable)', collect, [])
-  .action(async (o: { render?: RenderMode; background?: boolean; gpu?: GpuMode; memory?: string; ext: string[] }) => {
+  .action(async (o: { render?: RenderMode; background?: boolean; gpu?: GpuMode; memory?: string; processors?: number; ext: string[] }) => {
     // Load the SDK and tool schemas only for the MCP server.
     const { runMcpStdio } = await import('./mcp/index.js');
     // stdout belongs to the protocol; logs go to stderr
     await runMcpStdio({
-      defaults: { render: o.render, background: o.background, gpu: o.gpu, memory: o.memory, extensions: o.ext.length ? o.ext : undefined },
+      defaults: {
+        render: o.render,
+        background: o.background,
+        gpu: o.gpu,
+        memory: o.memory,
+        jvmArgs: o.processors ? [`-XX:ActiveProcessorCount=${o.processors}`] : undefined,
+        extensions: o.ext.length ? o.ext : undefined,
+      },
     });
   });
 

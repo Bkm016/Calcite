@@ -12,12 +12,14 @@ import {
   type Surroundings,
 } from './client.js';
 
+type RecordingDefaults = Pick<RecordOptions, 'pace' | 'threads'>;
+
 /** A ":name" command of the interactive console; whatever {@code run} returns is printed. */
 interface ReplCommand {
   args?: string;
   help: string;
   /** {@code rest} is the text after the command name, for arguments that may contain spaces. */
-  run(client: Client, args: string[], rest: string): unknown;
+  run(client: Client, args: string[], rest: string, defaults?: RecordingDefaults): unknown;
 }
 
 const usage = (name: string) => new CalciteError('bad_request', `usage: :${name} ${lookup(name)?.args ?? ''}`);
@@ -58,6 +60,13 @@ function parseRecordFlags(tokens: string[]): { positional: string[]; flags: Part
           throw new CalciteError('bad_request', `Invalid clock "${rawVal}" (expected realtime or fixed)`);
         }
         flags.clock = rawVal as RecordingClock;
+        break;
+      case 'pace':
+        if (!['true', 'false'].includes(rawVal)) throw new CalciteError('bad_request', 'Invalid pace');
+        flags.pace = rawVal === 'true';
+        break;
+      case 'threads':
+        flags.threads = Number(rawVal);
         break;
       case 'codec':
         if (!RECORD_CODECS.has(rawVal)) {
@@ -105,6 +114,10 @@ function parseRecordFlags(tokens: string[]): { positional: string[]; flags: Part
   };
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
+    if (tok === '--no-pace') {
+      flags.pace = false;
+      continue;
+    }
     if (tok.startsWith('--') && !tok.includes('=')) {
       if (i + 1 >= tokens.length) throw new CalciteError('bad_request', `Missing value for ${tok}`);
       apply(tok, tokens[i + 1]);
@@ -159,9 +172,13 @@ const COMMANDS: Record<string, ReplCommand> = {
     },
   },
   shot: {
-    args: '[file]',
+    args: '[file] [--fast]',
     help: 'save a screenshot',
-    run: async (c, [file = `calcite-${Date.now()}.png`]) => {
+    run: async (c, [file = `calcite-${Date.now()}.png`, mode]) => {
+      if (mode === '--fast') {
+        await c.screenshotTo(file, { settleFrames: 1, waitSections: false });
+        return `saved ${file}`;
+      }
       const shot = await c.screenshot();
       await mkdir(dirname(file), { recursive: true });
       await writeFile(file, shot.png);
@@ -180,10 +197,11 @@ const COMMANDS: Record<string, ReplCommand> = {
   },
   render: { args: 'on|off', help: 'continuous rendering', run: (c, [mode]) => c.setRender(mode === 'on') },
   record: {
-    args: 'start [file] [fps] [crf] [backend=...] [clock=...] | stop | status | clip <sec> [file] [fps] [...] | run <script.json> [file] [fps] [...]',
+    args: 'start [file] [fps] [crf] [backend=...] [clock=...] [--no-pace] [threads=N] | stop | status | clip <sec> [file] [fps] [...] | run <script.json> [file] [fps] [...]',
     help: 'record video (framebuffer PBO or x11grab; realtime or fixed clock) or run a JSON storyboard',
-    run: (c, [action, ...restArgs]) => {
-      const { positional, flags } = parseRecordFlags(restArgs);
+    run: (c, [action, ...restArgs], _rest, defaults) => {
+      const { positional, flags: explicit } = parseRecordFlags(restArgs);
+      const flags = { ...defaults, ...explicit };
       const [a1, a2, a3] = positional;
       switch (action) {
         case 'start': {
@@ -393,7 +411,7 @@ function help(): string {
 }
 
 /** Runs one console line: chat, a /command, or a :command. Returns the text to print, if any. */
-export async function execute(client: Client, line: string): Promise<string | undefined> {
+export async function execute(client: Client, line: string, defaults?: RecordingDefaults): Promise<string | undefined> {
   if (line.startsWith('/')) {
     await client.command(line.slice(1));
     return undefined;
@@ -405,13 +423,13 @@ export async function execute(client: Client, line: string): Promise<string | un
   const [name = '', ...args] = line.slice(1).split(/\s+/);
   const command = lookup(name);
   if (!command) throw new CalciteError('unknown_command', `unknown command :${name} (:help lists them)`);
-  const result = await command.run(client, args, line.slice(1 + name.length).trim());
+  const result = await command.run(client, args, line.slice(1 + name.length).trim(), defaults);
   if (result === undefined || typeof result === 'string') return result;
   return JSON.stringify(result, null, 2);
 }
 
 /** Reads console lines until ":quit" or end of input, running each against the client. */
-export async function runRepl(client: Client): Promise<void> {
+export async function runRepl(client: Client, defaults?: RecordingDefaults): Promise<void> {
   process.stderr.write(`Ready. ${help()}\n`);
   const rl = createInterface({ input: process.stdin });
   for await (const raw of rl) {
@@ -419,7 +437,7 @@ export async function runRepl(client: Client): Promise<void> {
     if (line === ':quit' || line === ':q') break;
     if (!line) continue;
     try {
-      const output = await execute(client, line);
+      const output = await execute(client, line, defaults);
       if (output) process.stdout.write(`${output}\n`);
     } catch (err) {
       process.stderr.write(`error: ${(err as Error).message}\n`);

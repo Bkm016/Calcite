@@ -132,3 +132,20 @@ test('formatSurroundings', () => {
     'entity 9 cow "Bess" at 4m',
   ]);
 });
+
+test('offline recording flags keep false and preserve output FPS', async () => {
+  const { client, calls } = fakeClient();
+  await execute(client, ':record clip 5 a.mp4 clock=fixed fps=60 --no-pace --threads 8');
+  assert.deepEqual(calls, [['recordClip', 5000, { clock: 'fixed', fps: 60, pace: false, threads: 8, output: 'a.mp4' }]]);
+  await assert.rejects(execute(client, ':record start pace=typo'), /Invalid pace/);
+});
+
+test('fixed command overrides launch defaults and fast stills skip section settling', async () => {
+  const { client, calls } = fakeClient();
+  await execute(client, ':record start v.mp4 clock=fixed pace=true', { pace: false, threads: 6 });
+  await execute(client, ':shot preview.png --fast');
+  assert.deepEqual(calls, [
+    ['startRecording', { output: 'v.mp4', clock: 'fixed', pace: true, threads: 6 }],
+    ['screenshotTo', 'preview.png', { settleFrames: 1, waitSections: false }],
+  ]);
+});

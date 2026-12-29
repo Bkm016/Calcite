@@ -437,8 +437,15 @@ export abstract class ClientCore extends EventEmitter<ClientEvents> {
     run.poll(() => void this.poll(run), 250);
   }
 
+  private pollingPaused = false;
+
+  /** Suspend background state requests while an offline world is asleep. Explicit state() still works. */
+  pauseStatePolling(paused: boolean): void {
+    this.pollingPaused = paused;
+  }
+
   private async poll(run: GameRun): Promise<void> {
-    if (run !== this.current || !run.probe.connected) return;
+    if (this.pollingPaused || run !== this.current || !run.probe.connected) return;
     let state: GameState;
     try {
       state = await run.probe.request<GameState>('state', {}, 10_000);
